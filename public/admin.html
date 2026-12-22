@@ -290,6 +290,75 @@
                 </div>
             </div>
 
+            <!-- PANEL DE AUDIENCIA Y ANALÍTICA EN TIEMPO REAL -->
+            <div class="section" style="border-color: rgba(255, 204, 0, 0.35);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+                    <h2 class="section-title" style="margin:0;"><i class='bx bx-pulse' style="color:#22C55E;"></i> AUDIENCIA Y ANALÍTICA EN TIEMPO REAL</h2>
+                    <div style="display:flex; gap:10px;">
+                        <button class="btn btn-small" onclick="loadAnalytics()" style="background:#1F1F23; color:#fff; border:1px solid #333;"><i class='bx bx-refresh'></i> Actualizar</button>
+                        <button class="btn btn-small" onclick="exportAnalyticsCsv()"><i class='bx bx-download'></i> Exportar CSV</button>
+                    </div>
+                </div>
+
+                <div class="stats-grid" style="margin-bottom:20px;">
+                    <div class="stat-card" style="border-color: rgba(34, 197, 94, 0.35);">
+                        <span class="stat-value" id="ana-activos" style="color:#22C55E;">0</span>
+                        <span class="stat-label">Activos ahora (5 min)</span>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-value" id="ana-hoy">0</span>
+                        <span class="stat-label" id="ana-hoy-visitas">Personas Hoy (0 vistas)</span>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-value" id="ana-7d">0</span>
+                        <span class="stat-label" id="ana-7d-visitas">Personas 7 días (0 vistas)</span>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-value" id="ana-30d">0</span>
+                        <span class="stat-label" id="ana-30d-visitas">Personas 30 días (0 vistas)</span>
+                    </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:20px;">
+                    <div style="background:#101012; border:1px solid #222; border-radius:16px; padding:16px;">
+                        <h3 style="font-size:13px; color:var(--accent); text-transform:uppercase; margin-bottom:12px;"><i class='bx bx-share-alt'></i> Fuentes de Tráfico (30 días)</h3>
+                        <div id="ana-fuentes" style="display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ccc;">Cargando...</div>
+                    </div>
+                    <div style="background:#101012; border:1px solid #222; border-radius:16px; padding:16px;">
+                        <h3 style="font-size:13px; color:var(--accent); text-transform:uppercase; margin-bottom:12px;"><i class='bx bx-devices'></i> Dispositivos (30 días)</h3>
+                        <div id="ana-dispositivos" style="display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ccc;">Cargando...</div>
+                    </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:20px;">
+                    <div style="background:#101012; border:1px solid #222; border-radius:16px; padding:16px;">
+                        <h3 style="font-size:13px; color:var(--accent); text-transform:uppercase; margin-bottom:12px;"><i class='bx bx-category'></i> Rendimiento por Categoría</h3>
+                        <div id="ana-categorias" style="display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ccc;">Cargando...</div>
+                    </div>
+                    <div style="background:#101012; border:1px solid #222; border-radius:16px; padding:16px;">
+                        <h3 style="font-size:13px; color:var(--accent); text-transform:uppercase; margin-bottom:12px;"><i class='bx bxs-map'></i> Top Municipios</h3>
+                        <div id="ana-municipios" style="display:flex; flex-direction:column; gap:8px; font-size:13px; color:#ccc;">Cargando...</div>
+                    </div>
+                </div>
+
+                <div style="background:#101012; border:1px solid #222; border-radius:16px; padding:16px;">
+                    <h3 style="font-size:13px; color:var(--accent); text-transform:uppercase; margin-bottom:12px;"><i class='bx bx-file'></i> Páginas más vistas (30 días)</h3>
+                    <div style="overflow-x:auto;">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Ruta / Página</th>
+                                    <th>Tipo</th>
+                                    <th>Visitas</th>
+                                    <th>Personas Únicas</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ana-paginas-table"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
                 <div class="section" style="margin-bottom: 0;">
                     <h2 class="section-title"><i class='bx bxs-pie-chart-alt-2' style="color: var(--accent);"></i> ORÍGENES DE TRÁFICO</h2>
@@ -723,8 +792,81 @@
             } catch (e) { console.error('Error cargando gráficas:', e); }
         }
 
+        let lastAnalyticsData = null;
+
+        async function loadAnalytics() {
+            try {
+                const res = await fetch('/api/v1/admin/analytics');
+                if (!res.ok) return;
+                const data = await res.json();
+                lastAnalyticsData = data;
+                const a = data.audiencia || {};
+
+                document.getElementById('ana-activos').innerText = (a.activosAhora || 0).toLocaleString();
+                document.getElementById('ana-hoy').innerText = (a.personasHoy || 0).toLocaleString();
+                document.getElementById('ana-hoy-visitas').innerText = `Personas Hoy (${(a.visitasHoy || 0).toLocaleString()} vistas)`;
+                document.getElementById('ana-7d').innerText = (a.personas7d || 0).toLocaleString();
+                document.getElementById('ana-7d-visitas').innerText = `Personas 7 días (${(a.visitas7d || 0).toLocaleString()} vistas)`;
+                document.getElementById('ana-30d').innerText = (a.personas30d || 0).toLocaleString();
+                document.getElementById('ana-30d-visitas').innerText = `Personas 30 días (${(a.visitas30d || 0).toLocaleString()} vistas)`;
+
+                const renderKeyValList = (elId, items, labelKey, valFn, emptyText) => {
+                    const el = document.getElementById(elId);
+                    if (!el) return;
+                    if (!items || items.length === 0) {
+                        el.innerHTML = `<span style="color:#666;">${emptyText}</span>`;
+                        return;
+                    }
+                    el.innerHTML = items.map(item => `
+                        <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #1C1C1F;">
+                            <span style="color:#E5E5EA; font-weight:600;">${item[labelKey] || 'Sin dato'}</span>
+                            <span style="color:var(--accent); font-weight:700;">${valFn(item)}</span>
+                        </div>
+                    `).join('');
+                };
+
+                renderKeyValList('ana-fuentes', data.fuentesTrafico, 'fuente', x => `${x.personas} pers. (${x.visitas} v.)`, 'Sin visitas registradas aún.');
+                renderKeyValList('ana-dispositivos', data.dispositivos, 'dispositivo', x => `${x.personas} pers. (${x.visitas} v.)`, 'Sin datos de dispositivos.');
+                renderKeyValList('ana-categorias', (data.porCategoria && data.porCategoria.notas) || [], 'categoria', x => `${x.total_notas} notas • ${x.total_vistas} vistas`, 'Sin categorías.');
+                renderKeyValList('ana-municipios', (data.porMunicipio && data.porMunicipio.notas) || [], 'municipio', x => `${x.total_notas} notas • ${x.total_vistas} vistas`, 'Sin municipios.');
+
+                const pagTable = document.getElementById('ana-paginas-table');
+                if (pagTable) {
+                    const pags = data.topPaginas || [];
+                    pagTable.innerHTML = pags.length ? pags.map(p => `
+                        <tr>
+                            <td style="font-family:monospace; color:#fff;">${p.ruta}</td>
+                            <td><span style="background:#232326; padding:3px 8px; border-radius:6px; font-size:11px; color:var(--accent);">${p.tipo}</span></td>
+                            <td style="font-weight:700;">${p.visitas}</td>
+                            <td style="color:#22C55E; font-weight:700;">${p.personas}</td>
+                        </tr>
+                    `).join('') : '<tr><td colspan="4" style="color:#666; text-align:center;">Sin visitas registradas todavía.</td></tr>';
+                }
+            } catch (e) { console.error('Error cargando analítica:', e); }
+        }
+
+        function exportAnalyticsCsv() {
+            if (!lastAnalyticsData) return alert('Espera a que carguen los datos de analítica.');
+            const rows = [['Seccion', 'Nombre/Ruta', 'Notas/Tipo', 'Vistas', 'Personas/Comentarios']];
+            (lastAnalyticsData.topPaginas || []).forEach(p => rows.push(['Pagina', p.ruta, p.tipo, p.visitas, p.personas]));
+            ((lastAnalyticsData.porCategoria && lastAnalyticsData.porCategoria.notas) || []).forEach(c => rows.push(['Categoria', c.categoria, c.total_notas, c.total_vistas, '']));
+            ((lastAnalyticsData.porMunicipio && lastAnalyticsData.porMunicipio.notas) || []).forEach(m => rows.push(['Municipio', m.municipio, m.total_notas, m.total_vistas, '']));
+            (lastAnalyticsData.topNotas || []).forEach(n => rows.push(['Nota', (n.titulo || '').replace(/"/g, '""'), n.categoria_impacto || 'GENERAL', n.vistas, n.num_comentarios || 0]));
+
+            const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `intlax_analitica_${new Date().toISOString().slice(0,10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
         // Llamar a gráficas tras el primer init
         setTimeout(initCharts, 1000);
+        setTimeout(loadAnalytics, 600);
+        setInterval(loadAnalytics, 30000);
 
         init();
     </script>

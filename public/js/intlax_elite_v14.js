@@ -6,6 +6,17 @@ function escapeAttr(str = '') {
     return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function trackSpaView(ruta, tipo = 'spa', referencia = '') {
+    try {
+        fetch('/api/v1/track', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ruta, tipo, referencia }),
+            keepalive: true
+        }).catch(() => {});
+    } catch {}
+}
+
 function initCookieConsent() {
     const banner = document.getElementById('cookie-consent-banner');
     if (!banner) return;
@@ -1158,7 +1169,9 @@ function renderCategoriaView(catName, catDesc, articles) {
 }
 
 async function navigateToMunicipio(name) {
-    window.history.pushState({}, '', `/municipio/${slugifyMunicipio(name)}`);
+    const slug = slugifyMunicipio(name);
+    window.history.pushState({}, '', `/municipio/${slug}`);
+    trackSpaView(`/municipio/${slug}`, 'municipio', name);
     await loadMunicipio(name);
 }
 

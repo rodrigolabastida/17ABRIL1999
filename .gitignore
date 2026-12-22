@@ -7,3 +7,4 @@ scratch/
 debug_output.txt
 deployments.json
 intlax_deploy.zip
+*.zip

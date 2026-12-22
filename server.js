@@ -363,6 +363,17 @@ async function initDB() {
                 errores TEXT, 
                 duracion_ms INT, 
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS visitas_paginas (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ruta VARCHAR(255),
+                tipo VARCHAR(50),
+                referencia VARCHAR(150),
+                ip_hash VARCHAR(32),
+                referer TEXT,
+                fuente_trafico VARCHAR(50),
+                dispositivo VARCHAR(30),
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             )`
         ];
         for (const sql of schema) { await pool.execute(sql); }
@@ -390,6 +401,64 @@ async function initDB() {
                 etiqueta_foro TEXT, autor TEXT, categoria_impacto TEXT DEFAULT 'GENERAL', 
                 municipio_tag TEXT DEFAULT 'OTRO', multiplicador_categoria REAL DEFAULT 1.0, 
                 votos_positivos_count INTEGER DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS visitas_paginas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ruta TEXT,
+                tipo TEXT,
+                referencia TEXT,
+                ip_hash TEXT,
+                referer TEXT,
+                fuente_trafico TEXT,
+                dispositivo TEXT,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS usuarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                google_id TEXT UNIQUE,
+                nombre TEXT,
+                email TEXT,
+                foto_perfil TEXT,
+                rol TEXT DEFAULT 'usuario',
+                fecha_registro DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS comentarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                noticia_id TEXT,
+                user_id INTEGER,
+                comentario TEXT,
+                ip_address TEXT,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS valoraciones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                noticia_id TEXT,
+                user_id INTEGER,
+                puntos INTEGER,
+                ip_address TEXT
+            );
+            CREATE TABLE IF NOT EXISTS registro_vistas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                noticia_id TEXT,
+                ip_address TEXT,
+                referer TEXT,
+                user_agent TEXT,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS registro_favoritos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                noticia_id TEXT,
+                user_id INTEGER,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(noticia_id, user_id)
+            );
+            CREATE TABLE IF NOT EXISTS historial_extraccion (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nuevas INTEGER,
+                actualizadas INTEGER,
+                errores TEXT,
+                duracion_ms INTEGER,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             );
         `;
         sqliteDB.exec(sqliteSchema);
@@ -1064,14 +1133,42 @@ app.get('/api/v1/foro', async (req, res) => {
 });
 
 // --- SISTEMA DE ADMINISTRACIÓN Y CMS MANUAL (INTLAX PREMIUM) ---
+const ADMIN_AUTH_USER = process.env.ADMIN_USER || 'admin';
+const ADMIN_AUTH_SALT = '04615ebdb6885cf197f5cd9bd13a60f0';
+const ADMIN_AUTH_HASH = 'd6ab5facea2d10cde7d7961df853d2aa1f6dfcf748140c19fcb9ce610f2fbc65ae803fa3f509bb089a4dc0b2a56c34dbf005789741b73adb46cdcf4566fc163e';
+
+function verifyAdminCredentials(username, password) {
+    if (typeof username !== 'string' || typeof password !== 'string') return false;
+    const expectedUserBuf = Buffer.from(ADMIN_AUTH_USER, 'utf8');
+    const providedUserBuf = Buffer.from(username.trim(), 'utf8');
+    if (expectedUserBuf.length !== providedUserBuf.length || !crypto.timingSafeEqual(expectedUserBuf, providedUserBuf)) {
+        return false;
+    }
+    if (process.env.ADMIN_PASSWORD) {
+        const expectedPassBuf = Buffer.from(process.env.ADMIN_PASSWORD, 'utf8');
+        const providedPassBuf = Buffer.from(password, 'utf8');
+        return expectedPassBuf.length === providedPassBuf.length && crypto.timingSafeEqual(expectedPassBuf, providedPassBuf);
+    }
+    const derived = crypto.scryptSync(password, ADMIN_AUTH_SALT, 64);
+    const expectedHash = Buffer.from(ADMIN_AUTH_HASH, 'hex');
+    return derived.length === expectedHash.length && crypto.timingSafeEqual(derived, expectedHash);
+}
+
+function isSessionAdmin(req) {
+    if (req.session && req.session.isAdminAuthenticated === true) return true;
+    if (req.user) {
+        const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
+        return req.user.rol === 'admin' || req.user.email === adminEmail;
+    }
+    return false;
+}
+
 const isAdmin = (req, res, next) => {
     if (process.env.NODE_ENV !== 'production' && !req.user) {
-        return next(); // Permitir acceso de prueba en local sin Google Login
+        return next(); // Permitir acceso de prueba en local sin Login
     }
+    if (isSessionAdmin(req)) return next();
     if (!req.user) return res.status(401).json({ error: 'Acceso denegado. Inicia sesión.' });
-    const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
-    const isUserAdmin = req.user.rol === 'admin' || req.user.email === adminEmail;
-    if (isUserAdmin) return next();
     res.status(403).json({ error: 'Acceso denegado. Se requieren privilegios de administrador.' });
 };
 
@@ -1207,6 +1304,117 @@ app.get('/api/v1/admin/chart-data', isAdmin, async (req, res) => {
         });
     } catch (err) {
         console.error('Error admin charts:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/v1/admin/analytics', isAdmin, async (req, res) => {
+    try {
+        const isMaria = dbType === 'mariadb';
+        const q5m = isMaria
+            ? "fecha >= DATE_SUB(NOW(), INTERVAL 5 MINUTE)"
+            : "fecha >= datetime('now', '-5 minutes')";
+        const qToday = isMaria
+            ? "DATE(fecha) = CURDATE()"
+            : "date(fecha) = date('now')";
+        const q7d = isMaria
+            ? "fecha >= DATE_SUB(NOW(), INTERVAL 7 DAY)"
+            : "fecha >= datetime('now', '-7 days')";
+        const q30d = isMaria
+            ? "fecha >= DATE_SUB(NOW(), INTERVAL 30 DAY)"
+            : "fecha >= datetime('now', '-30 days')";
+
+        const [activos, hoy, sem, mes] = await Promise.all([
+            dbQuery.get(`SELECT COUNT(DISTINCT ip_hash) as personas FROM visitas_paginas WHERE dispositivo != 'Bot' AND ${q5m}`),
+            dbQuery.get(`SELECT COUNT(DISTINCT ip_hash) as personas, COUNT(*) as visitas FROM visitas_paginas WHERE dispositivo != 'Bot' AND ${qToday}`),
+            dbQuery.get(`SELECT COUNT(DISTINCT ip_hash) as personas, COUNT(*) as visitas FROM visitas_paginas WHERE dispositivo != 'Bot' AND ${q7d}`),
+            dbQuery.get(`SELECT COUNT(DISTINCT ip_hash) as personas, COUNT(*) as visitas FROM visitas_paginas WHERE dispositivo != 'Bot' AND ${q30d}`)
+        ]);
+
+        const topPaginas = await dbQuery.all(`
+            SELECT ruta, tipo, COUNT(*) as visitas, COUNT(DISTINCT ip_hash) as personas
+            FROM visitas_paginas
+            WHERE dispositivo != 'Bot' AND ${q30d}
+            GROUP BY ruta, tipo
+            ORDER BY visitas DESC
+            LIMIT 15
+        `);
+
+        const fuentesTrafico = await dbQuery.all(`
+            SELECT fuente_trafico as fuente, COUNT(*) as visitas, COUNT(DISTINCT ip_hash) as personas
+            FROM visitas_paginas
+            WHERE dispositivo != 'Bot' AND ${q30d}
+            GROUP BY fuente_trafico
+            ORDER BY visitas DESC
+        `);
+
+        const dispositivos = await dbQuery.all(`
+            SELECT dispositivo, COUNT(*) as visitas, COUNT(DISTINCT ip_hash) as personas
+            FROM visitas_paginas
+            WHERE ${q30d}
+            GROUP BY dispositivo
+            ORDER BY visitas DESC
+        `);
+
+        const catNotas = await dbQuery.all(`
+            SELECT COALESCE(categoria_impacto, 'GENERAL') as categoria, COUNT(*) as total_notas, COALESCE(SUM(vistas), 0) as total_vistas
+            FROM noticias
+            GROUP BY categoria_impacto
+            ORDER BY total_vistas DESC
+        `);
+
+        const catVisitas = await dbQuery.all(`
+            SELECT referencia as categoria, COUNT(*) as visitas_pagina, COUNT(DISTINCT ip_hash) as personas
+            FROM visitas_paginas
+            WHERE tipo = 'categoria' AND dispositivo != 'Bot' AND ${q30d}
+            GROUP BY referencia
+            ORDER BY visitas_pagina DESC
+        `);
+
+        const munNotas = await dbQuery.all(`
+            SELECT COALESCE(municipio_tag, 'OTRO') as municipio, COUNT(*) as total_notas, COALESCE(SUM(vistas), 0) as total_vistas
+            FROM noticias
+            GROUP BY municipio_tag
+            ORDER BY total_vistas DESC
+            LIMIT 15
+        `);
+
+        const munVisitas = await dbQuery.all(`
+            SELECT referencia as municipio, COUNT(*) as visitas_pagina, COUNT(DISTINCT ip_hash) as personas
+            FROM visitas_paginas
+            WHERE tipo = 'municipio' AND dispositivo != 'Bot' AND ${q30d}
+            GROUP BY referencia
+            ORDER BY visitas_pagina DESC
+            LIMIT 15
+        `);
+
+        const topNotas = await dbQuery.all(`
+            SELECT n.id, n.titulo, n.slug, n.fuente, n.categoria_impacto, n.municipio_tag, n.vistas, n.votos_positivos_count, n.fecha_publicacion,
+            (SELECT COUNT(*) FROM comentarios WHERE noticia_id = n.id) as num_comentarios
+            FROM noticias n
+            ORDER BY n.vistas DESC
+            LIMIT 20
+        `);
+
+        res.json({
+            audiencia: {
+                activosAhora: activos ? (activos.personas || 0) : 0,
+                personasHoy: hoy ? (hoy.personas || 0) : 0,
+                visitasHoy: hoy ? (hoy.visitas || 0) : 0,
+                personas7d: sem ? (sem.personas || 0) : 0,
+                visitas7d: sem ? (sem.visitas || 0) : 0,
+                personas30d: mes ? (mes.personas || 0) : 0,
+                visitas30d: mes ? (mes.visitas || 0) : 0
+            },
+            topPaginas: topPaginas || [],
+            fuentesTrafico: fuentesTrafico || [],
+            dispositivos: dispositivos || [],
+            porCategoria: { notas: catNotas || [], paginas: catVisitas || [] },
+            porMunicipio: { notas: munNotas || [], paginas: munVisitas || [] },
+            topNotas: topNotas || []
+        });
+    } catch (err) {
+        console.error('Error admin analytics:', err);
         res.status(500).json({ error: err.message });
     }
 });
@@ -1534,7 +1742,48 @@ app.get('/rss.xml', async (req, res) => {
     }
 });
 
+function classifyTrafficSource(referer = '') {
+    const r = String(referer || '').toLowerCase();
+    if (!r || r.includes('intlax.com')) return 'Directo';
+    if (r.includes('google.')) return 'Google';
+    if (r.includes('facebook.') || r.includes('fb.com') || r.includes('l.instagram.com') || r.includes('instagram.')) return 'Facebook / Meta';
+    if (r.includes('whatsapp') || r.includes('wa.me')) return 'WhatsApp';
+    if (r.includes('t.co') || r.includes('twitter.') || r.includes('x.com')) return 'X / Twitter';
+    return 'Otro';
+}
+
+function classifyDevice(ua = '') {
+    const s = String(ua || '').toLowerCase();
+    if (!s || /bot|crawler|spider|slurp|facebookexternalhit|whatsapp|bingpreview|googlebot|lighthouse/.test(s)) return 'Bot';
+    if (/mobile|android|iphone|ipad|ipod|blackberry|iemobile|opera mini/.test(s)) return 'Móvil';
+    return 'Desktop';
+}
+
+function trackPageVisit(req, { ruta, tipo = 'pagina', referencia = '' }) {
+    try {
+        const ip = req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || '';
+        const ua = req.headers['user-agent'] || '';
+        const referer = req.headers.referer || '';
+        const ipHash = crypto.createHash('sha256').update(`${ip}|${ua}`).digest('hex').slice(0, 24);
+        const fuente = classifyTrafficSource(referer);
+        const dispositivo = classifyDevice(ua);
+
+        dbQuery.execute(
+            'INSERT INTO visitas_paginas (ruta, tipo, referencia, ip_hash, referer, fuente_trafico, dispositivo) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [String(ruta || '/').slice(0, 250), tipo, String(referencia || '').slice(0, 140), ipHash, String(referer).slice(0, 500), fuente, dispositivo]
+        ).catch(() => {});
+    } catch {}
+}
+
+app.post('/api/v1/track', createRateLimiter(60 * 1000, 60), (req, res) => {
+    const { ruta, tipo, referencia } = req.body || {};
+    if (!ruta || typeof ruta !== 'string') return res.status(400).json({ ok: false });
+    trackPageVisit(req, { ruta, tipo: tipo || 'spa', referencia: referencia || '' });
+    res.json({ ok: true });
+});
+
 app.get('/', async (req, res) => {
+    trackPageVisit(req, { ruta: '/', tipo: 'home', referencia: 'portada' });
     try {
         const htmlPath = path.join(__dirname, 'public/home.html');
         const baseHtml = fs.readFileSync(htmlPath, 'utf8');
@@ -1622,6 +1871,8 @@ app.get('/noticias/:slug', async (req, res) => {
                 robots: 'noindex, nofollow'
             }));
         }
+
+        trackPageVisit(req, { ruta: `/noticias/${noticia.slug}`, tipo: 'noticia', referencia: noticia.slug });
 
         const canonicalUrl = `${SITE_URL}/noticias/${encodeURIComponent(noticia.slug)}`;
         const rawSummary = (noticia.resumen || noticia.titulo || '').replace(/\s+/g, ' ').trim();
@@ -1744,6 +1995,8 @@ app.get('/municipio/:nombre', async (req, res) => {
     // Si no existe el municipio, redirigir a home
     if (!municipio) return res.redirect('/');
 
+    trackPageVisit(req, { ruta: `/municipio/${slugifyMunicipio(municipio.name)}`, tipo: 'municipio', referencia: municipio.name });
+
     const htmlPath = path.join(__dirname, 'public/home.html');
     const baseHtml = fs.readFileSync(htmlPath, 'utf8');
     const canonicalSlug = slugifyMunicipio(municipio.name);
@@ -1794,6 +2047,8 @@ app.get('/categoria/:nombre', async (req, res) => {
     const cat = CATEGORIES_MAP[catKey];
     if (!cat) return res.redirect('/');
 
+    trackPageVisit(req, { ruta: `/categoria/${catKey}`, tipo: 'categoria', referencia: cat.name });
+
     try {
         const htmlPath = path.join(__dirname, 'public/home.html');
         const baseHtml = fs.readFileSync(htmlPath, 'utf8');
@@ -1830,13 +2085,86 @@ app.get('/categoria/:nombre', async (req, res) => {
     }
 });
 
+app.get('/admin/login', (req, res) => {
+    if (isSessionAdmin(req) || process.env.NODE_ENV !== 'production') {
+        return res.redirect('/admin');
+    }
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.send(`<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Acceso Administrador | Intlax</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#0A0A0B; color:#fff; font-family:'Outfit',sans-serif; padding:20px; }
+        .box { width:100%; max-width:380px; background:#141416; border:1px solid #232326; border-radius:20px; padding:32px; box-shadow:0 16px 40px rgba(0,0,0,0.5); }
+        h1 { margin:0 0 8px 0; font-size:24px; color:#FFCC00; }
+        p { margin:0 0 24px 0; font-size:13px; color:#8E8E93; }
+        label { display:block; font-size:12px; font-weight:700; color:#ccc; margin-bottom:6px; text-transform:uppercase; }
+        input { width:100%; box-sizing:border-box; padding:12px 14px; margin-bottom:16px; border-radius:10px; border:1px solid #2C2C30; background:#0A0A0B; color:#fff; font-size:15px; font-family:inherit; }
+        button { width:100%; padding:14px; border:none; border-radius:12px; background:#FFCC00; color:#000; font-weight:800; font-size:15px; cursor:pointer; }
+        .err { color:#FF453A; font-size:13px; margin-bottom:14px; display:none; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h1>Intlax Admin</h1>
+        <p>Inicia sesión para ver analítica y gestionar noticias.</p>
+        <div id="err" class="err">Usuario o contraseña incorrectos.</div>
+        <form id="f">
+            <label for="u">Usuario</label>
+            <input id="u" name="username" type="text" autocomplete="username" required>
+            <label for="p">Contraseña</label>
+            <input id="p" name="password" type="password" autocomplete="current-password" required>
+            <button type="submit">Entrar al Panel</button>
+        </form>
+    </div>
+    <script>
+        document.getElementById('f').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const err = document.getElementById('err');
+            err.style.display = 'none';
+            const res = await fetch('/api/v1/admin/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    username: document.getElementById('u').value,
+                    password: document.getElementById('p').value
+                })
+            });
+            if (res.ok) {
+                window.location.href = '/admin';
+            } else {
+                const data = await res.json().catch(() => ({}));
+                err.innerText = data.error || 'Usuario o contraseña incorrectos.';
+                err.style.display = 'block';
+            }
+        });
+    </script>
+</body>
+</html>`);
+});
+
+app.post('/api/v1/admin/login', createRateLimiter(15 * 60 * 1000, 10), (req, res) => {
+    const { username, password } = req.body || {};
+    if (verifyAdminCredentials(username, password)) {
+        req.session.isAdminAuthenticated = true;
+        return req.session.save(() => res.json({ ok: true }));
+    }
+    return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+});
+
+app.get('/admin/logout', (req, res) => {
+    if (req.session) req.session.isAdminAuthenticated = false;
+    res.redirect('/admin/login');
+});
+
 app.get(['/admin', '/admin.html'], (req, res) => {
-    if (process.env.NODE_ENV === 'production') {
-        if (!req.user) return res.redirect('/auth/google');
-        const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
-        if (req.user.rol !== 'admin' && req.user.email !== adminEmail) {
-            return res.status(403).send('Acceso denegado.');
-        }
+    if (process.env.NODE_ENV === 'production' && !isSessionAdmin(req)) {
+        return res.redirect('/admin/login');
     }
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.sendFile(path.join(__dirname, 'public/admin.html'));
@@ -1851,10 +2179,22 @@ app.get('/.well-known/security.txt', (req, res) => {
 });
 
 // Rutas Legales y Editoriales
-app.get('/nosotros', (req, res) => res.sendFile(path.join(__dirname, 'public/nosotros.html')));
-app.get('/contacto', (req, res) => res.sendFile(path.join(__dirname, 'public/contacto.html')));
-app.get('/privacidad', (req, res) => res.sendFile(path.join(__dirname, 'public/privacidad.html')));
-app.get('/terminos', (req, res) => res.sendFile(path.join(__dirname, 'public/terminos.html')));
+app.get('/nosotros', (req, res) => {
+    trackPageVisit(req, { ruta: '/nosotros', tipo: 'legal', referencia: 'nosotros' });
+    res.sendFile(path.join(__dirname, 'public/nosotros.html'));
+});
+app.get('/contacto', (req, res) => {
+    trackPageVisit(req, { ruta: '/contacto', tipo: 'legal', referencia: 'contacto' });
+    res.sendFile(path.join(__dirname, 'public/contacto.html'));
+});
+app.get('/privacidad', (req, res) => {
+    trackPageVisit(req, { ruta: '/privacidad', tipo: 'legal', referencia: 'privacidad' });
+    res.sendFile(path.join(__dirname, 'public/privacidad.html'));
+});
+app.get('/terminos', (req, res) => {
+    trackPageVisit(req, { ruta: '/terminos', tipo: 'legal', referencia: 'terminos' });
+    res.sendFile(path.join(__dirname, 'public/terminos.html'));
+});
 
 app.get('*', (req, res) => {
     try {
