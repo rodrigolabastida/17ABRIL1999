@@ -1,32 +1,61 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-MX">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="index, follow, max-image-preview:large">
     
     <!-- SEO Básico -->
     <title>Noticias de Tlaxcala | Intlax</title>
     <meta name="description" content="Mantente informado con las últimas noticias de Tlaxcala, México. Accidentes, política, clima y eventos en tiempo real con la plataforma Intlax.">
     <meta name="keywords" content="Noticias Tlaxcala, Tlaxcala hoy, periodismo Tlaxcala, accidentes Tlaxcala, Intlax">
     <link rel="canonical" href="https://intlax.com/">
+    <link rel="alternate" type="application/rss+xml" title="Intlax | Noticias de Tlaxcala RSS" href="https://intlax.com/rss.xml">
 
-    <!-- Favicons -->
+    <!-- Favicons & PWA -->
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="apple-touch-icon" href="/favicon.png">
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0A0A0B">
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
+    <meta property="og:locale" content="es_MX">
     <meta property="og:url" content="https://intlax.com/">
     <meta property="og:title" content="Noticias de Tlaxcala | Intlax">
     <meta property="og:description" content="La plataforma informativa de Tlaxcala con noticias de último momento, comunidad y foros.">
     <meta property="og:image" content="https://intlax.com/img/og-image.png">
 
     <!-- Twitter -->
-    <meta property="twitter:card" content="summary_large_image">
-    <meta property="twitter:url" content="https://intlax.com/">
-    <meta property="twitter:title" content="Noticias de Tlaxcala | Intlax">
-    <meta property="twitter:description" content="La plataforma informativa de Tlaxcala con noticias de último momento, comunidad y foros.">
-    <meta property="twitter:image" content="https://intlax.com/img/og-image.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://intlax.com/">
+    <meta name="twitter:title" content="Noticias de Tlaxcala | Intlax">
+    <meta name="twitter:description" content="La plataforma informativa de Tlaxcala con noticias de último momento, comunidad y foros.">
+    <meta name="twitter:image" content="https://intlax.com/img/og-image.png">
+
+    <!-- Datos Estructurados (JSON-LD) -->
+    <script id="seo-jsonld" type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "NewsMediaOrganization",
+          "name": "Intlax",
+          "url": "https://intlax.com/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://intlax.com/favicon.png"
+          }
+        },
+        {
+          "@type": "WebSite",
+          "name": "Intlax - Noticias de Tlaxcala",
+          "url": "https://intlax.com/",
+          "inLanguage": "es-MX"
+        }
+      ]
+    }
+    </script>
 
     <style>
         /* Bloquear zoom por doble tap */
@@ -39,7 +68,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=5.0" rel="stylesheet">
+    <link href="/css/style.css?v=6.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -53,10 +82,10 @@
     </script>
 </head>
 <body>
-    <!-- Preloader Elegante -->
-    <div id="preloader" style="position:fixed; inset:0; background:#0A0A0B; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; transition: opacity 0.8s ease, visibility 0.8s;">
+    <!-- Preloader no bloqueante (solo usado en transiciones puntuales) -->
+    <div id="preloader" class="preloader-hidden" style="display:none; position:fixed; inset:0; background:#0A0A0B; z-index:9999; flex-direction:column; align-items:center; justify-content:center; transition: opacity 0.4s ease, visibility 0.4s;">
         <div class="loader-content" style="text-align:center;">
-            <h1 class="logo-loader">Intlax</h1>
+            <span class="logo-loader">Intlax</span>
             <div class="loader-bar-container">
                 <div class="loader-bar"></div>
             </div>
@@ -67,24 +96,41 @@
     <!-- Top Bar -->
     <header class="top-bar">
         <div style="display:flex; align-items:baseline; gap:6px;">
-            <h1 class="logo">Intlax</h1>
+            <a href="/" class="logo" style="text-decoration:none;">Intlax</a>
             <span style="font-size:9px; color:#555; font-weight:700; letter-spacing:0.5px; opacity:0.6;">v6.5.0</span>
         </div>
+        <nav class="desktop-nav" aria-label="Menú principal de escritorio">
+            <a href="/" onclick="event.preventDefault(); document.getElementById('nav-home')?.click();">Inicio</a>
+            <a href="#buscar" onclick="event.preventDefault(); document.getElementById('nav-search')?.click();">Municipios</a>
+            <a href="#foros" onclick="event.preventDefault(); document.getElementById('nav-foros')?.click();">Foros</a>
+            <a href="#denuncias" onclick="event.preventDefault(); document.getElementById('nav-denuncias')?.click();">Denuncias</a>
+        </nav>
         <div class="top-bar-icons">
-            <div class="notification-icon">
+            <div class="notification-icon" role="button" tabindex="0" aria-label="Notificaciones">
                 <i class='bx bxs-bell'></i>
                 <span class="badge">2</span>
             </div>
             <div id="user-auth-container">
                 <!-- Inyectado por JS: Avatar o Botón Login -->
-                <i class='bx bxs-user-circle' style="font-size: 32px; color: var(--text-sec);" onclick="location.href='/auth/google'"></i>
+                <i class='bx bxs-user-circle' role="button" tabindex="0" aria-label="Iniciar sesión con Google" style="font-size: 32px; color: var(--text-sec);" onclick="location.href='/auth/google'"></i>
             </div>
         </div>
     </header>
 
+    <!-- Barra rápida de categorías -->
+    <nav class="category-bar" aria-label="Secciones de noticias">
+        <a href="/" class="category-pill active">Última Hora</a>
+        <a href="/categoria/seguridad" class="category-pill">Seguridad</a>
+        <a href="/categoria/politica" class="category-pill">Política</a>
+        <a href="/categoria/movilidad" class="category-pill">Movilidad</a>
+        <a href="/categoria/clima" class="category-pill">Clima</a>
+        <a href="/categoria/comunidad" class="category-pill">Comunidad</a>
+    </nav>
+
 
     <!-- Contenido Principal -->
     <main class="content-wrapper">
+        <h1 id="page-main-heading" style="position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;">Noticias de Tlaxcala hoy | Intlax</h1>
         <div id="feed-view">
             <div id="hero-container">
                 <!-- Inyectado dinámicamente por JS -->
@@ -100,6 +146,24 @@
             <div id="feed-container" class="feed-list">
                 <!-- Inyectado dinámicamente por JS -->
             </div>
+
+            <footer style="padding: 24px 20px 95px 20px; border-top: 1px solid #1E1E22; margin-top: 24px; text-align: center; font-size: 12px; color: #8E8E93;">
+                <nav aria-label="Categorías de noticias" style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-bottom:16px;">
+                    <a href="/categoria/seguridad" style="color:#fff; text-decoration:none; background:#18181B; padding:6px 12px; border-radius:20px; border:1px solid #2A2A2E;">Seguridad</a>
+                    <a href="/categoria/politica" style="color:#fff; text-decoration:none; background:#18181B; padding:6px 12px; border-radius:20px; border:1px solid #2A2A2E;">Política</a>
+                    <a href="/categoria/movilidad" style="color:#fff; text-decoration:none; background:#18181B; padding:6px 12px; border-radius:20px; border:1px solid #2A2A2E;">Movilidad</a>
+                    <a href="/categoria/clima" style="color:#fff; text-decoration:none; background:#18181B; padding:6px 12px; border-radius:20px; border:1px solid #2A2A2E;">Clima</a>
+                    <a href="/categoria/comunidad" style="color:#fff; text-decoration:none; background:#18181B; padding:6px 12px; border-radius:20px; border:1px solid #2A2A2E;">Comunidad</a>
+                </nav>
+                <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:14px; margin-bottom:10px;">
+                    <a href="/nosotros" style="color:#8E8E93; text-decoration:none;">Quiénes somos</a>
+                    <a href="/contacto" style="color:#8E8E93; text-decoration:none;">Contacto</a>
+                    <a href="/privacidad" style="color:#8E8E93; text-decoration:none;">Privacidad</a>
+                    <a href="/terminos" style="color:#8E8E93; text-decoration:none;">Términos</a>
+                    <a href="/rss.xml" style="color:#8E8E93; text-decoration:none;">RSS</a>
+                </div>
+                <p style="margin:0; color:#555;">© Intlax • Noticias de Tlaxcala</p>
+            </footer>
         </div>
 
         <!-- Vista de Búsqueda (Oculta por defecto) -->
@@ -222,35 +286,46 @@
     </main>
 
     <!-- Bottom Nav -->
-    <nav class="bottom-nav">
-        <div class="bottom-nav-item active" id="nav-home">
+    <nav class="bottom-nav" aria-label="Navegación principal">
+        <div class="bottom-nav-item active" id="nav-home" role="button" tabindex="0" aria-label="Inicio">
             <i class='bx bxs-home' ></i>
             <span>Inicio</span>
         </div>
-        <div class="bottom-nav-item" id="nav-search">
+        <div class="bottom-nav-item" id="nav-search" role="button" tabindex="0" aria-label="Buscar">
             <i class='bx bx-search' ></i>
             <span>Buscar</span>
         </div>
-        <div class="bottom-nav-item" id="nav-foros">
+        <div class="bottom-nav-item" id="nav-foros" role="button" tabindex="0" aria-label="Foros">
             <i class='bx bx-message-square-detail'></i>
             <span>Foros</span>
         </div>
-        <div class="bottom-nav-item" id="nav-denuncias">
+        <div class="bottom-nav-item" id="nav-denuncias" role="button" tabindex="0" aria-label="Denuncias">
             <i class='bx bx-error-circle' ></i>
             <span>Denuncias</span>
         </div>
-        <div class="bottom-nav-item" id="nav-profile">
+        <div class="bottom-nav-item" id="nav-profile" role="button" tabindex="0" aria-label="Perfil">
             <i class='bx bx-user' ></i>
             <span>Perfil</span>
         </div>
     </nav>
+
+    <!-- Banner de Consentimiento de Cookies -->
+    <div id="cookie-consent-banner" role="dialog" aria-label="Aviso de cookies" style="display:none; position:fixed; bottom:80px; left:16px; right:16px; max-width:520px; margin:0 auto; background:#18181B; border:1px solid #333; border-radius:16px; padding:16px; z-index:9500; box-shadow:0 12px 32px rgba(0,0,0,0.6); color:#fff; font-size:13px; line-height:1.45;">
+        <p style="margin:0 0 12px 0; color:#E5E5EA;">
+            Usamos cookies técnicas esenciales y de preferencias para ofrecerte noticias locales de Tlaxcala. Consulta nuestra <a href="/privacidad" style="color:#FFCC00; text-decoration:underline;">Política de Privacidad</a>.
+        </p>
+        <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+            <button type="button" id="btn-cookies-essential" style="background:transparent; color:#A1A1AA; border:1px solid #3F3F46; border-radius:10px; padding:8px 14px; font-size:12px; font-weight:700; cursor:pointer;">Solo esenciales</button>
+            <button type="button" id="btn-cookies-accept" style="background:#FFCC00; color:#000; border:none; border-radius:10px; padding:8px 16px; font-size:12px; font-weight:800; cursor:pointer;">Aceptar todas</button>
+        </div>
+    </div>
 
     <!-- El modal de ubicación ha sido sustituido por el botón de activación manual en el feed v1.51 -->
 
     <!-- Modal Resumen In-App -->
     <div id="article-summary-modal" class="full-modal hidden">
         <div class="summary-top-bar">
-            <h1 class="logo">Intlax</h1>
+            <span class="logo">Intlax</span>
             <button class="close-modal-btn" id="close-summary-btn"><i class='bx bx-x'></i></button>
         </div>
         <div class="summary-content">
@@ -267,7 +342,7 @@
     <!-- Modal Iframe / Reader Mode In-App -->
     <div id="iframe-modal" class="full-modal hidden">
         <div class="summary-top-bar">
-            <h1 class="logo">Intlax</h1>
+            <span class="logo">Intlax</span>
             <button class="close-modal-btn" id="close-iframe-btn"><i class='bx bx-arrow-back'></i></button>
         </div>
         <div class="reader-container" id="reader-container" style="display:none; padding:20px; background:var(--bg-main); color:var(--text-main); overflow-y:auto; height:calc(100vh - 70px);">

@@ -55,18 +55,118 @@ process.on('unhandledRejection', (reason, promise) => {
     console.error('❌ CRASH: Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
+const crypto = require('crypto');
+const dns = require('dns').promises;
+const net = require('net');
+
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json());
-app.use(cors());
+app.use(express.json({ limit: '256kb' }));
+
+const allowedOrigins = new Set([
+    (process.env.SITE_URL || 'https://intlax.com').replace(/\/$/, ''),
+    'https://intlax.com',
+    'https://www.intlax.com'
+]);
+if (process.env.NODE_ENV !== 'production') {
+    allowedOrigins.add('http://localhost:3000');
+    allowedOrigins.add('http://127.0.0.1:3000');
+}
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+        return callback(new Error('Origen no permitido por CORS'));
+    },
+    credentials: true
+}));
+
+const sessionSecret = process.env.SESSION_SECRET || (() => {
+    console.warn('⚠️ SESSION_SECRET no definido en .env; generando secreto temporal aleatorio.');
+    return crypto.randomBytes(32).toString('hex');
+})();
+
 app.use(session({
-    secret: process.env.SESSION_SECRET || 'intlax_secret',
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
-    cookie: { secure: process.env.NODE_ENV === 'production' }
+    cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 7 * 24 * 60 * 60 * 1000
+    }
 }));
 app.use(passport.initialize());
 app.use(passport.session());
+
+const rateBuckets = new Map();
+setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of rateBuckets.entries()) {
+        if (now > v.resetAt) rateBuckets.delete(k);
+    }
+}, 5 * 60 * 1000).unref();
+
+function createRateLimiter(windowMs, maxRequests) {
+    return (req, res, next) => {
+        const ip = req.ip || req.socket.remoteAddress || 'unknown';
+        const key = `${req.path}:${ip}`;
+        const now = Date.now();
+        const entry = rateBuckets.get(key);
+        if (!entry || now > entry.resetAt) {
+            rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+            return next();
+        }
+        entry.count += 1;
+        if (entry.count > maxRequests) {
+            return res.status(429).json({ error: 'Demasiadas peticiones. Intenta de nuevo en unos momentos.' });
+        }
+        next();
+    };
+}
+
+function isPrivateOrReservedIp(ip) {
+    if (!net.isIP(ip)) return true;
+    const clean = ip.replace(/^::ffff:/i, '');
+    if (clean === '127.0.0.1' || clean === '::1' || clean === '0.0.0.0') return true;
+    if (net.isIPv4(clean)) {
+        const parts = clean.split('.').map(Number);
+        if (parts[0] === 10) return true;
+        if (parts[0] === 127) return true;
+        if (parts[0] === 169 && parts[1] === 254) return true;
+        if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+        if (parts[0] === 192 && parts[1] === 168) return true;
+        if (parts[0] === 0) return true;
+        return false;
+    }
+    const lower = clean.toLowerCase();
+    return lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80');
+}
+
+async function validateExternalHttpUrl(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === 'localhost' || hostname.endsWith('.local') || hostname.endsWith('.internal')) return null;
+
+    if (net.isIP(hostname)) {
+        return isPrivateOrReservedIp(hostname) ? null : parsed;
+    }
+    try {
+        const records = await dns.lookup(hostname, { all: true });
+        if (!records || records.length === 0) return null;
+        if (records.some(r => isPrivateOrReservedIp(r.address))) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
 
 const authConfigured = (req, res, next) => {
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -409,9 +509,9 @@ async function extractImageFromUrl(url) {
 // --- RUTA EXCLUSIVA PARA HERMES (Social Media AI) ---
 app.get('/api/v1/hermes/queue', async (req, res) => {
     const apiKey = req.headers['x-hermes-key'];
-    const validKey = process.env.HERMES_API_KEY || 'hermes_secret_2024_intlax';
+    const validKey = process.env.HERMES_API_KEY;
 
-    if (apiKey !== validKey) {
+    if (!validKey || typeof apiKey !== 'string' || apiKey !== validKey) {
         return res.status(401).json({ error: 'No autorizado para Hermes' });
     }
 
@@ -524,8 +624,8 @@ async function deepCrawlKeywords() {
     console.log(`✅ Deep Crawl finalizado. ${totalNuevas} noticias nuevas encontradas.`);
 }
 
-// Ejecutar cada 2 horas
-cron.schedule('0 */2 * * *', deepCrawlKeywords);
+// Ejecutar cada 2 horas (DESACTIVADO: Solo noticias propias manuales)
+// cron.schedule('0 */2 * * *', deepCrawlKeywords);
 
 async function fetchAllRssFeeds(force = false) {
     const startTime = Date.now();
@@ -627,7 +727,8 @@ async function fetchAllRssFeeds(force = false) {
     console.log(`✅ Sincronización completada: ${nuevas} nuevas, ${actualizadas} actualizadas.`);
 }
 
-cron.schedule('*/30 * * * *', () => fetchAllRssFeeds(true));
+// Sincronización RSS automática desactivada (DESACTIVADO: Solo noticias propias manuales)
+// cron.schedule('*/30 * * * *', () => fetchAllRssFeeds(true));
 
 function formatearFront(row) {
     if (!row) return null;
@@ -650,20 +751,26 @@ function formatearFront(row) {
 
 // ALGORITMO SEMÁNTICO-CUANTITATIVO (Híbrido)
 // --- MOTOR DE MODO LECTURA (READER MODE v1.0) ---
-app.get('/api/v1/reader', async (req, res) => {
+app.get('/api/v1/reader', createRateLimiter(60 * 1000, 20), async (req, res) => {
     const url = req.query.url;
-    if (!url) return res.status(400).json({ error: 'URL requerida' });
+    if (!url || typeof url !== 'string') return res.status(400).json({ error: 'URL requerida' });
 
     try {
-        const response = await fetch(url, {
+        const parsedUrl = await validateExternalHttpUrl(url);
+        if (!parsedUrl) {
+            return res.status(400).json({ error: 'URL no permitida o inválida' });
+        }
+
+        const response = await fetch(parsedUrl.toString(), {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36' },
+            redirect: 'error',
             signal: AbortSignal.timeout(10000)
         });
         const html = await response.text();
         const $ = cheerio.load(html);
 
-        // Limpieza de elementos basura
-        $('script, style, nav, footer, header, ads, .ads, .sidebar, .comments').remove();
+        // Limpieza de elementos basura y peligrosos
+        $('script, style, iframe, object, embed, form, svg, math, link, meta, base, nav, footer, header, ads, .ads, .sidebar, .comments').remove();
 
         // Intentar encontrar el contenedor principal de la noticia
         let content = '';
@@ -682,18 +789,30 @@ app.get('/api/v1/reader', async (req, res) => {
             content = $('p').map((i, el) => $(el).prop('outerHTML')).get().join('');
         }
 
-        // Limpiar estilos en línea y clases para que hereden los de Intlax
+        // Sanitización estricta contra XSS
         const $clean = cheerio.load(content);
-        $clean('*').removeAttr('style').removeAttr('class').removeAttr('id');
+        $clean('script, style, iframe, object, embed, form, svg, math, link, meta, base').remove();
+        $clean('*').each((_, el) => {
+            const attribs = el.attribs || {};
+            for (const attr of Object.keys(attribs)) {
+                const lower = attr.toLowerCase();
+                const val = String(attribs[attr] || '').trim().toLowerCase();
+                if (lower === 'style' || lower === 'class' || lower === 'id' || lower.startsWith('on')) {
+                    $clean(el).removeAttr(attr);
+                } else if ((lower === 'href' || lower === 'src') && !val.startsWith('http://') && !val.startsWith('https://') && !val.startsWith('/')) {
+                    $clean(el).removeAttr(attr);
+                }
+            }
+        });
         
         res.json({
             status: 'success',
             title: $('title').text(),
             content: $clean.html(),
-            originalUrl: url
+            originalUrl: parsedUrl.toString()
         });
     } catch (err) {
-        res.status(500).json({ error: 'Error al procesar el Modo Lectura', details: err.message });
+        res.status(500).json({ error: 'Error al procesar el Modo Lectura' });
     }
 });
 
@@ -794,19 +913,35 @@ app.get('/api/v1/noticias/:slug', async (req, res) => {
         
         const val = await dbQuery.get('SELECT AVG(puntos) as promedio, COUNT(*) as total FROM valoraciones WHERE noticia_id = ?', [noticia.id]);
         const comments = await dbQuery.all('SELECT c.*, u.nombre as usuario_nombre, u.foto_perfil FROM comentarios c LEFT JOIN usuarios u ON c.user_id = u.id WHERE noticia_id = ? ORDER BY fecha DESC', [noticia.id]);
-        res.json({ noticia: formatearFront(noticia), valoracion: val, comentarios: comments, user: req.user || null });
+        let relacionadas = await dbQuery.all(
+            "SELECT * FROM noticias WHERE id != ? AND slug IS NOT NULL AND slug != '' AND (municipio_tag = ? OR categoria_impacto = ?) ORDER BY fecha_captura DESC LIMIT 4",
+            [noticia.id, noticia.municipio_tag || '', noticia.categoria_impacto || '']
+        );
+        if (!relacionadas || relacionadas.length < 4) {
+            const extra = await dbQuery.all(
+                "SELECT * FROM noticias WHERE id != ? AND slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 4",
+                [noticia.id]
+            );
+            const seen = new Set((relacionadas || []).map(r => r.id));
+            relacionadas = [...(relacionadas || []), ...(extra || []).filter(r => !seen.has(r.id))].slice(0, 4);
+        }
+        res.json({ noticia: formatearFront(noticia), valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/v1/valorar', async (req, res) => {
+app.post('/api/v1/valorar', createRateLimiter(60 * 1000, 30), async (req, res) => {
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    const { noticia_id, puntos } = req.body;
+    const { noticia_id } = req.body || {};
+    const puntosNum = Number(req.body && req.body.puntos);
+    if (!noticia_id || !Number.isInteger(puntosNum) || puntosNum < 1 || puntosNum > 5) {
+        return res.status(400).json({ error: 'Parámetros inválidos (puntos debe ser 1 a 5).' });
+    }
     try {
         // Registrar voto
-        await dbQuery.execute('INSERT INTO valoraciones (noticia_id, user_id, puntos, ip_address) VALUES (?, ?, ?, ?)', [noticia_id, req.user ? req.user.id : null, puntos, ip]);
+        await dbQuery.execute('INSERT INTO valoraciones (noticia_id, user_id, puntos, ip_address) VALUES (?, ?, ?, ?)', [noticia_id, req.user ? req.user.id : null, puntosNum, ip]);
         
         // Si el voto es positivo (4 o 5), incrementamos el contador rápido de la noticia
-        if (puntos >= 4) {
+        if (puntosNum >= 4) {
             await dbQuery.execute('UPDATE noticias SET votos_positivos_count = votos_positivos_count + 1 WHERE id = ?', [noticia_id]);
         }
 
@@ -825,12 +960,16 @@ app.post('/api/v1/valorar', async (req, res) => {
 });
 
 // --- RESTORED ENDPOINTS ---
-app.post('/api/v1/comentar', async (req, res) => {
-    const { noticia_id, comentario } = req.body;
+app.post('/api/v1/comentar', createRateLimiter(60 * 1000, 15), async (req, res) => {
+    const { noticia_id, comentario } = req.body || {};
+    const cleanComment = typeof comentario === 'string' ? comentario.trim() : '';
+    if (!noticia_id || !cleanComment || cleanComment.length > 1000) {
+        return res.status(400).json({ error: 'Comentario inválido o demasiado largo (máx. 1000 caracteres).' });
+    }
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     try {
         await dbQuery.execute('INSERT INTO comentarios (noticia_id, user_id, comentario, ip_address) VALUES (?, ?, ?, ?)', 
-            [noticia_id, req.user ? req.user.id : null, comentario, ip]);
+            [noticia_id, req.user ? req.user.id : null, cleanComment, ip]);
         res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -924,7 +1063,19 @@ app.get('/api/v1/foro', async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.get('/api/v1/debug', async (req, res) => {
+// --- SISTEMA DE ADMINISTRACIÓN Y CMS MANUAL (INTLAX PREMIUM) ---
+const isAdmin = (req, res, next) => {
+    if (process.env.NODE_ENV !== 'production' && !req.user) {
+        return next(); // Permitir acceso de prueba en local sin Google Login
+    }
+    if (!req.user) return res.status(401).json({ error: 'Acceso denegado. Inicia sesión.' });
+    const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
+    const isUserAdmin = req.user.rol === 'admin' || req.user.email === adminEmail;
+    if (isUserAdmin) return next();
+    res.status(403).json({ error: 'Acceso denegado. Se requieren privilegios de administrador.' });
+};
+
+app.get('/api/v1/debug', isAdmin, async (req, res) => {
     try {
         const rowCount = await dbQuery.get('SELECT COUNT(*) as total FROM noticias');
         const realImageCount = await dbQuery.get("SELECT COUNT(*) as total FROM noticias WHERE imageUrl NOT LIKE '%placeholder%'");
@@ -935,11 +1086,182 @@ app.get('/api/v1/debug', async (req, res) => {
             realImageCount: realImageCount.total,
             last10News,
             env: {
-                DB_HOST: process.env.DB_HOST,
                 NODE_ENV: process.env.NODE_ENV
             }
         });
     } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/v1/admin/stats', isAdmin, async (req, res) => {
+    try {
+        const totalNoticias = await dbQuery.get('SELECT COUNT(*) as total FROM noticias');
+        const totalVistas = await dbQuery.get('SELECT SUM(vistas) as total FROM noticias');
+        const totalUsuarios = await dbQuery.get('SELECT COUNT(*) as total FROM usuarios');
+        const totalComentarios = await dbQuery.get('SELECT COUNT(*) as total FROM comentarios');
+
+        const origenes = await dbQuery.all(`
+            SELECT fuente, SUM(vistas) as total 
+            FROM noticias 
+            GROUP BY fuente 
+            ORDER BY total DESC 
+            LIMIT 5
+        `);
+
+        let extracciones = [];
+        try {
+            extracciones = await dbQuery.all('SELECT * FROM historial_extraccion ORDER BY fecha DESC LIMIT 5');
+        } catch (e) {
+            // Manejo silencioso si no existe tabla de historial
+        }
+
+        const masRelevantes = await dbQuery.all(`
+            SELECT n.id, n.titulo, n.fecha_publicacion, n.vistas, n.fuente, n.slug,
+            (SELECT COUNT(*) FROM comentarios WHERE noticia_id = n.id) as num_comentarios
+            FROM noticias n
+            ORDER BY n.vistas DESC
+            LIMIT 20
+        `);
+
+        res.json({
+            general: {
+                totalNoticias: totalNoticias ? totalNoticias.total : 0,
+                totalVistas: totalVistas ? (totalVistas.total || 0) : 0,
+                totalUsuarios: totalUsuarios ? totalUsuarios.total : 0,
+                totalComentarios: totalComentarios ? totalComentarios.total : 0
+            },
+            orígenes: origenes.map(o => ({ fuente: o.fuente || 'Manual', total: o.total || 0 })),
+            version_stats: {
+                current: 'v6.5.0',
+                last_update: 'Hoy'
+            },
+            extracciones: extracciones,
+            masRelevantes: masRelevantes
+        });
+    } catch (err) {
+        console.error('Error admin stats:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/v1/admin/chart-data', isAdmin, async (req, res) => {
+    try {
+        let newsHistory = [];
+        let viewsHistory = [];
+
+        if (dbType === 'mariadb') {
+            newsHistory = await dbQuery.all(`
+                SELECT DATE_FORMAT(fecha_captura, '%Y-%m-%d') as fecha, COUNT(*) as total 
+                FROM noticias 
+                GROUP BY fecha 
+                ORDER BY fecha ASC 
+                LIMIT 14
+            `);
+            viewsHistory = await dbQuery.all(`
+                SELECT DATE_FORMAT(fecha, '%Y-%m-%d') as fecha, COUNT(*) as total 
+                FROM registro_vistas 
+                GROUP BY fecha 
+                ORDER BY fecha ASC 
+                LIMIT 14
+            `);
+        } else {
+            newsHistory = await dbQuery.all(`
+                SELECT strftime('%Y-%m-%d', fecha_captura) as fecha, COUNT(*) as total 
+                FROM noticias 
+                GROUP BY fecha 
+                ORDER BY fecha ASC 
+                LIMIT 14
+            `);
+            viewsHistory = await dbQuery.all(`
+                SELECT strftime('%Y-%m-%d', fecha) as fecha, COUNT(*) as total 
+                FROM registro_vistas 
+                GROUP BY fecha 
+                ORDER BY fecha ASC 
+                LIMIT 14
+            `);
+        }
+
+        const mediaInventory = await dbQuery.all(`
+            SELECT fuente, COUNT(*) as total_noticias, SUM(vistas) as total_vistas 
+            FROM noticias 
+            GROUP BY fuente 
+            ORDER BY total_noticias DESC
+        `);
+
+        if (newsHistory.length === 0) {
+            newsHistory = [{ fecha: new Date().toISOString().split('T')[0], total: 1 }];
+        }
+        if (viewsHistory.length === 0) {
+            viewsHistory = [{ fecha: new Date().toISOString().split('T')[0], total: 1 }];
+        }
+
+        res.json({
+            newsHistory,
+            viewsHistory,
+            mediaInventory: mediaInventory.map(m => ({
+                fuente: m.fuente || 'Manual',
+                total_noticias: m.total_noticias || 0,
+                total_vistas: m.total_vistas || 0
+            }))
+        });
+    } catch (err) {
+        console.error('Error admin charts:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
+    try {
+        const { titulo, resumen, imageUrl, fuente, autor, categoria_impacto, municipio_tag } = req.body;
+        
+        if (!titulo || !resumen) {
+            return res.status(400).json({ error: 'Título y resumen son requeridos.' });
+        }
+        
+        const id = Math.random().toString(36).substr(2, 9);
+        const slug = generarSlug(titulo);
+        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        const coords = MUNICIPIO_COORDS[municipio_tag] || MUNICIPIO_COORDS["OTRO"];
+        
+        await dbQuery.execute(`
+            INSERT INTO noticias (id, titulo, resumen, imageUrl, linkOriginal, fuente, fecha_publicacion, puntuacion, vistas, municipio, lat, lng, fecha_captura, slug, etiqueta_foro, autor, categoria_impacto, municipio_tag, multiplicador_categoria)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+            id,
+            titulo,
+            resumen,
+            imageUrl || '/img/placeholder-noticia.jpg',
+            `https://intlax.com/noticias/${slug}`,
+            fuente || 'Intlax',
+            now,
+            50, 
+            0,  
+            municipio_tag || 'Tlaxcala',
+            coords.lat,
+            coords.lng,
+            now,
+            slug,
+            'Debate Público',
+            autor || 'INTLAX',
+            categoria_impacto || 'GENERAL',
+            municipio_tag || 'OTRO',
+            1.0
+        ]);
+        
+        res.json({ ok: true, id, slug });
+    } catch (err) {
+        console.error('Error al insertar noticia manual:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.delete('/api/v1/admin/noticias/:id', isAdmin, async (req, res) => {
+    try {
+        await dbQuery.execute('DELETE FROM noticias WHERE id = ?', [req.params.id]);
+        res.json({ ok: true });
+    } catch (err) {
+        console.error('Error al eliminar noticia manual:', err);
         res.status(500).json({ error: err.message });
     }
 });
@@ -980,43 +1302,582 @@ app.get('/api/v1/municipio/:nombre', async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+const SITE_URL = (process.env.SITE_URL || 'https://intlax.com').replace(/\/$/, '');
+
+function escapeHtmlAttr(str = '') {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
+function slugifyMunicipio(name = '') {
+    return String(name)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
+function renderSeoHtml(baseHtml, opts = {}) {
+    const title = opts.title || 'Noticias de Tlaxcala | Intlax';
+    const description = opts.description || 'Mantente informado con las últimas noticias de Tlaxcala, México. Accidentes, política, clima y eventos en tiempo real con la plataforma Intlax.';
+    const keywords = opts.keywords || 'Noticias Tlaxcala, Tlaxcala hoy, periodismo Tlaxcala, accidentes Tlaxcala, Intlax';
+    const canonicalUrl = opts.canonicalUrl || `${SITE_URL}/`;
+    const ogType = opts.ogType || 'website';
+    const ogImage = opts.ogImage || `${SITE_URL}/img/og-image.png`;
+    const robots = opts.robots || 'index, follow, max-image-preview:large';
+
+    let html = baseHtml
+        .replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtmlAttr(title)}</title>`)
+        .replace(/<meta name="robots" content="[^"]*">/, `<meta name="robots" content="${escapeHtmlAttr(robots)}">`)
+        .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${escapeHtmlAttr(description)}">`)
+        .replace(/<meta name="keywords" content="[^"]*">/, `<meta name="keywords" content="${escapeHtmlAttr(keywords)}">`)
+        .replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}">`)
+        .replace(/<meta property="og:type" content="[^"]*">/, `<meta property="og:type" content="${escapeHtmlAttr(ogType)}">`)
+        .replace(/<meta property="og:url" content="[^"]*">/, `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}">`)
+        .replace(/<meta property="og:title" content="[^"]*">/, `<meta property="og:title" content="${escapeHtmlAttr(title)}">`)
+        .replace(/<meta property="og:description" content="[^"]*">/, `<meta property="og:description" content="${escapeHtmlAttr(description)}">`)
+        .replace(/<meta property="og:image" content="[^"]*">/, `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}">`)
+        .replace(/<meta name="twitter:url" content="[^"]*">/, `<meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}">`)
+        .replace(/<meta name="twitter:title" content="[^"]*">/, `<meta name="twitter:title" content="${escapeHtmlAttr(title)}">`)
+        .replace(/<meta name="twitter:description" content="[^"]*">/, `<meta name="twitter:description" content="${escapeHtmlAttr(description)}">`)
+        .replace(/<meta name="twitter:image" content="[^"]*">/, `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}">`);
+
+    if (opts.jsonLd) {
+        const safeJsonLd = JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c');
+        html = html.replace(
+            /<script id="seo-jsonld" type="application\/ld\+json">[\s\S]*?<\/script>/,
+            `<script id="seo-jsonld" type="application/ld+json">${safeJsonLd}</script>`
+        );
+    }
+
+    if (opts.h1Text) {
+        html = html.replace(
+            /(<h1 id="page-main-heading"[^>]*>)[\s\S]*?(<\/h1>)/,
+            `$1${escapeHtmlAttr(opts.h1Text)}$2`
+        );
+    }
+
+    return html;
+}
+
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+    if (process.env.NODE_ENV === 'production') {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+});
+
+function buildSsrMunicipalitiesHtml() {
+    return municipalities.map(m => {
+        const mSlug = slugifyMunicipio(m.name);
+        const safeName = escapeHtmlAttr(m.name);
+        return `<a href="/municipio/${mSlug}" class="municipio-card" onclick="event.preventDefault(); navigateToMunicipio('${m.name.replace(/'/g, "\\'")}')"><span class="municipio-name">${safeName}</span><span class="municipio-pop">${m.pop.toLocaleString()} Hab.</span></a>`;
+    }).join('');
+}
+
+function buildSsrArticlesHtml(articles = []) {
+    return articles
+        .filter(a => a && a.slug && a.titulo)
+        .map(a => `<article class="news-card"><a href="/noticias/${encodeURIComponent(a.slug)}" class="news-card-link" style="text-decoration:none; color:inherit;"><div class="news-info"><h2 class="news-title">${escapeHtmlAttr(a.titulo)}</h2></div></a></article>`)
+        .join('');
+}
+
+const CATEGORIES_MAP = {
+    seguridad: {
+        name: 'Seguridad',
+        keywords: ['seguridad', 'accidente', 'policia', 'policía', 'robo', 'detenido', 'emergencia', 'fiscalia', 'fiscalía', 'incidente'],
+        desc: 'Noticias de seguridad, operativos, accidentes y reportes policiales en Tlaxcala.'
+    },
+    politica: {
+        name: 'Política',
+        keywords: ['politica', 'política', 'gobierno', 'congreso', 'ayuntamiento', 'alcalde', 'gobernadora', 'eleccion', 'elección', 'diputado'],
+        desc: 'Actualidad política, gobierno estatal y ayuntamientos de Tlaxcala.'
+    },
+    movilidad: {
+        name: 'Movilidad',
+        keywords: ['movilidad', 'trafico', 'tráfico', 'carretera', 'autopista', 'transporte', 'bloqueo', 'vialidad', 'choque'],
+        desc: 'Estado vial, carreteras, transporte público y reportes de tráfico en Tlaxcala.'
+    },
+    clima: {
+        name: 'Clima',
+        keywords: ['clima', 'lluvia', 'granizo', 'frio', 'frío', 'calor', 'tormenta', 'pronostico', 'pronóstico', 'proteccion civil'],
+        desc: 'Pronóstico del tiempo, lluvias, temperaturas y alertas climáticas en Tlaxcala.'
+    },
+    comunidad: {
+        name: 'Comunidad',
+        keywords: ['comunidad', 'cultura', 'educacion', 'educación', 'salud', 'feria', 'evento', 'deporte', 'apoyo', 'ciudadano'],
+        desc: 'Eventos, cultura, salud, educación y vida comunitaria en Tlaxcala.'
+    }
+};
+
+async function getArticlesByCategory(catKey) {
+    const cat = CATEGORIES_MAP[catKey];
+    if (!cat) return [];
+    const likeClauses = cat.keywords.map(() => '(LOWER(titulo) LIKE ? OR LOWER(resumen) LIKE ? OR LOWER(categoria_impacto) LIKE ?)').join(' OR ');
+    const params = [];
+    cat.keywords.forEach(k => {
+        const term = `%${k.toLowerCase()}%`;
+        params.push(term, term, term);
+    });
+    const rows = await dbQuery.all(
+        `SELECT * FROM noticias WHERE ${likeClauses} ORDER BY fecha_captura DESC LIMIT 50`,
+        params
+    );
+    return rows || [];
+}
+
+function injectSsrLists(html, articles = []) {
+    const mHtml = buildSsrMunicipalitiesHtml();
+    let out = html.replace(
+        /(<div id="lista-municipios"[^>]*>)[\s\S]*?(<\/div>\s*<\/div>\s*<div id="contenedor-resultados-busqueda")/,
+        `$1${mHtml}$2`
+    );
+    if (articles && articles.length > 0) {
+        const aHtml = buildSsrArticlesHtml(articles);
+        out = out.replace(
+            /(<div id="feed-container" class="feed-list">)[\s\S]*?(<\/div>\s*<footer)/,
+            `$1${aHtml}$2`
+        );
+    }
+    return out;
+}
+
+app.get('/robots.txt', (req, res) => {
+    res.type('text/plain');
+    res.send(
+        `User-agent: *\n` +
+        `Allow: /\n` +
+        `Disallow: /admin.html\n` +
+        `Disallow: /admin\n` +
+        `Disallow: /api/\n` +
+        `Disallow: /auth/\n\n` +
+        `Sitemap: ${SITE_URL}/sitemap.xml\n` +
+        `Sitemap: ${SITE_URL}/news-sitemap.xml\n`
+    );
+});
+
+app.get('/news-sitemap.xml', async (req, res) => {
+    try {
+        const rows = await dbQuery.all(
+            "SELECT titulo, slug, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 200"
+        );
+        const cutoff = Date.now() - (48 * 60 * 60 * 1000);
+        const recent = (rows || []).filter(r => {
+            const d = new Date(r.fecha_publicacion || r.fecha_captura || 0).getTime();
+            return !isNaN(d) && d >= cutoff;
+        });
+
+        const xmlItems = recent.map(r => {
+            const pubDate = new Date(r.fecha_publicacion || r.fecha_captura).toISOString();
+            return `  <url>\n` +
+                `    <loc>${escapeHtmlAttr(`${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`)}</loc>\n` +
+                `    <news:news>\n` +
+                `      <news:publication>\n` +
+                `        <news:name>Intlax</news:name>\n` +
+                `        <news:language>es</news:language>\n` +
+                `      </news:publication>\n` +
+                `      <news:publication_date>${pubDate}</news:publication_date>\n` +
+                `      <news:title>${escapeHtmlAttr(r.titulo || '')}</news:title>\n` +
+                `    </news:news>\n` +
+                `  </url>`;
+        }).join('\n');
+
+        res.type('application/xml');
+        res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n${xmlItems}\n</urlset>`);
+    } catch (err) {
+        res.status(500).type('text/plain').send('Error generando news sitemap');
+    }
+});
+
+app.get('/rss.xml', async (req, res) => {
+    try {
+        const rows = await dbQuery.all(
+            "SELECT titulo, resumen, slug, fuente, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 30"
+        );
+        const itemsXml = (rows || []).map(r => {
+            const link = `${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`;
+            const pubDate = new Date(r.fecha_publicacion || r.fecha_captura || Date.now()).toUTCString();
+            return `  <item>\n` +
+                `    <title>${escapeHtmlAttr(r.titulo || '')}</title>\n` +
+                `    <link>${escapeHtmlAttr(link)}</link>\n` +
+                `    <guid isPermaLink="true">${escapeHtmlAttr(link)}</guid>\n` +
+                `    <description>${escapeHtmlAttr((r.resumen || r.titulo || '').slice(0, 300))}</description>\n` +
+                `    <pubDate>${pubDate}</pubDate>\n` +
+                `  </item>`;
+        }).join('\n');
+
+        res.type('application/rss+xml; charset=utf-8');
+        res.send(
+            `<?xml version="1.0" encoding="UTF-8"?>\n` +
+            `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n` +
+            `<channel>\n` +
+            `  <title>Intlax | Noticias de Tlaxcala</title>\n` +
+            `  <link>${SITE_URL}/</link>\n` +
+            `  <description>Últimas noticias de Tlaxcala, México en tiempo real.</description>\n` +
+            `  <language>es-MX</language>\n` +
+            `  <atom:link href="${SITE_URL}/rss.xml" rel="self" type="application/rss+xml" />\n` +
+            `${itemsXml}\n` +
+            `</channel>\n` +
+            `</rss>`
+        );
+    } catch (err) {
+        res.status(500).type('text/plain').send('Error generando RSS');
+    }
+});
+
+app.get('/', async (req, res) => {
+    try {
+        const htmlPath = path.join(__dirname, 'public/home.html');
+        const baseHtml = fs.readFileSync(htmlPath, 'utf8');
+        const rows = await dbQuery.all(
+            "SELECT titulo, slug FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 15"
+        );
+        res.send(injectSsrLists(baseHtml, rows || []));
+    } catch (err) {
+        res.sendFile(path.join(__dirname, 'public/home.html'));
+    }
+});
+
+app.get('/sitemap.xml', async (req, res) => {
+    try {
+        const rows = await dbQuery.all(
+            "SELECT slug, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 500"
+        );
+        const nowIso = new Date().toISOString();
+        const urls = [
+            { loc: `${SITE_URL}/`, lastmod: nowIso, changefreq: 'hourly', priority: '1.0' },
+            { loc: `${SITE_URL}/nosotros`, changefreq: 'monthly', priority: '0.4' },
+            { loc: `${SITE_URL}/contacto`, changefreq: 'monthly', priority: '0.4' },
+            { loc: `${SITE_URL}/privacidad`, changefreq: 'monthly', priority: '0.3' },
+            { loc: `${SITE_URL}/terminos`, changefreq: 'monthly', priority: '0.3' }
+        ];
+
+        Object.keys(CATEGORIES_MAP).forEach(catKey => {
+            urls.push({
+                loc: `${SITE_URL}/categoria/${catKey}`,
+                changefreq: 'daily',
+                priority: '0.85'
+            });
+        });
+
+        municipalities.forEach(m => {
+            urls.push({
+                loc: `${SITE_URL}/municipio/${slugifyMunicipio(m.name)}`,
+                changefreq: 'daily',
+                priority: '0.8'
+            });
+        });
+
+        (rows || []).forEach(r => {
+            const rawDate = r.fecha_publicacion || r.fecha_captura;
+            let lastmod = null;
+            if (rawDate) {
+                const parsed = new Date(rawDate);
+                if (!isNaN(parsed.getTime())) lastmod = parsed.toISOString();
+            }
+            urls.push({
+                loc: `${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`,
+                lastmod,
+                changefreq: 'weekly',
+                priority: '0.9'
+            });
+        });
+
+        const xmlItems = urls.map(u => {
+            let item = `  <url>\n    <loc>${escapeHtmlAttr(u.loc)}</loc>\n`;
+            if (u.lastmod) item += `    <lastmod>${u.lastmod}</lastmod>\n`;
+            if (u.changefreq) item += `    <changefreq>${u.changefreq}</changefreq>\n`;
+            if (u.priority) item += `    <priority>${u.priority}</priority>\n`;
+            item += `  </url>`;
+            return item;
+        }).join('\n');
+
+        res.type('application/xml');
+        res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${xmlItems}\n</urlset>`);
+    } catch (err) {
+        res.status(500).type('text/plain').send('Error generando sitemap');
+    }
+});
+
+app.get('/noticias/:slug', async (req, res) => {
+    try {
+        const htmlPath = path.join(__dirname, 'public/home.html');
+        const baseHtml = fs.readFileSync(htmlPath, 'utf8');
+        const noticia = await dbQuery.get('SELECT * FROM noticias WHERE slug = ?', [req.params.slug]);
+
+        if (!noticia) {
+            return res.status(404).send(renderSeoHtml(baseHtml, {
+                title: 'Noticia no encontrada | Intlax',
+                description: 'La noticia que buscas no se encuentra disponible en Intlax.',
+                canonicalUrl: `${SITE_URL}/`,
+                robots: 'noindex, nofollow'
+            }));
+        }
+
+        const canonicalUrl = `${SITE_URL}/noticias/${encodeURIComponent(noticia.slug)}`;
+        const rawSummary = (noticia.resumen || noticia.titulo || '').replace(/\s+/g, ' ').trim();
+        const seoDesc = rawSummary.length > 160 ? `${rawSummary.slice(0, 157)}...` : rawSummary;
+        const ogImage = (noticia.imageUrl && noticia.imageUrl.startsWith('http'))
+            ? noticia.imageUrl
+            : (noticia.imageUrl && noticia.imageUrl.startsWith('/'))
+                ? `${SITE_URL}${noticia.imageUrl}`
+                : `${SITE_URL}/img/og-image.png`;
+        const publishedIso = noticia.fecha_publicacion ? new Date(noticia.fecha_publicacion).toISOString() : undefined;
+        const authorName = (noticia.autor && noticia.autor.trim()) ? noticia.autor.trim() : '';
+        const authorSchema = (authorName && authorName.toLowerCase() !== 'intlax')
+            ? { '@type': 'Person', name: authorName }
+            : { '@type': 'Organization', name: noticia.fuente || 'Intlax' };
+
+        const jsonLd = {
+            '@context': 'https://schema.org',
+            '@type': 'NewsArticle',
+            headline: noticia.titulo,
+            description: seoDesc,
+            image: [ogImage],
+            datePublished: publishedIso,
+            dateModified: publishedIso,
+            articleSection: noticia.categoria_impacto || 'Tlaxcala',
+            inLanguage: 'es-MX',
+            mainEntityOfPage: {
+                '@type': 'WebPage',
+                '@id': canonicalUrl
+            },
+            author: authorSchema,
+            publisher: {
+                '@type': 'NewsMediaOrganization',
+                name: 'Intlax',
+                logo: {
+                    '@type': 'ImageObject',
+                    url: `${SITE_URL}/favicon.png`
+                }
+            }
+        };
+
+        let relacionadas = await dbQuery.all(
+            "SELECT titulo, slug FROM noticias WHERE id != ? AND slug IS NOT NULL AND slug != '' AND (municipio_tag = ? OR categoria_impacto = ?) ORDER BY fecha_captura DESC LIMIT 4",
+            [noticia.id, noticia.municipio_tag || '', noticia.categoria_impacto || '']
+        );
+        if (!relacionadas || relacionadas.length === 0) {
+            relacionadas = await dbQuery.all(
+                "SELECT titulo, slug FROM noticias WHERE id != ? AND slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 4",
+                [noticia.id]
+            );
+        }
+
+        const paragraphsHtml = String(noticia.resumen || noticia.titulo || '')
+            .split(/\n+/)
+            .map(p => p.trim())
+            .filter(Boolean)
+            .map(p => `<p>${escapeHtmlAttr(p)}</p>`)
+            .join('');
+
+        const ssrArticleHtml = `
+            <article class="ssr-article" style="padding:20px; max-width:800px; margin:0 auto; color:#fff;">
+                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px;">
+                    <a href="/" style="color:#FFCC00;">Inicio</a> ›
+                    ${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO'
+                        ? `<a href="/municipio/${slugifyMunicipio(noticia.municipio_tag)}" style="color:#ccc;">${escapeHtmlAttr(noticia.municipio_tag)}</a> › `
+                        : ''}
+                    <span>${escapeHtmlAttr(noticia.titulo)}</span>
+                </nav>
+                <header>
+                    <p style="color:#FFCC00; font-weight:700; font-size:12px; text-transform:uppercase;">${escapeHtmlAttr(noticia.fuente || 'Intlax')}</p>
+                    <h1 style="font-size:28px; font-weight:800; line-height:1.2; margin:8px 0 12px 0;">${escapeHtmlAttr(noticia.titulo)}</h1>
+                    <div style="font-size:13px; color:#8E8E93; margin-bottom:16px;">
+                        <span>Por ${escapeHtmlAttr(authorName || noticia.fuente || 'Redacción Intlax')}</span> •
+                        <time datetime="${escapeHtmlAttr(publishedIso || '')}">${publishedIso ? new Date(publishedIso).toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }) : 'Hoy'}</time>
+                    </div>
+                </header>
+                <figure style="margin:0 0 20px 0;">
+                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(noticia.titulo)}" style="width:100%; height:auto; border-radius:12px;">
+                </figure>
+                <div class="article-body" style="font-size:17px; line-height:1.7; color:#E5E5EA;">
+                    ${paragraphsHtml}
+                </div>
+                ${(relacionadas && relacionadas.length > 0) ? `
+                <section aria-label="Noticias relacionadas" style="margin-top:30px;">
+                    <h2>Noticias relacionadas</h2>
+                    <ul>
+                        ${relacionadas.map(r => `<li><a href="/noticias/${encodeURIComponent(r.slug)}" style="color:#FFCC00;">${escapeHtmlAttr(r.titulo)}</a></li>`).join('')}
+                    </ul>
+                </section>` : ''}
+            </article>
+        `;
+
+        let html = renderSeoHtml(baseHtml, {
+            title: `${noticia.titulo} | Intlax`,
+            description: seoDesc,
+            keywords: `${noticia.municipio_tag || 'Tlaxcala'}, ${noticia.fuente || 'noticias'}, Tlaxcala, Intlax`,
+            canonicalUrl,
+            ogType: 'article',
+            ogImage,
+            jsonLd
+        });
+
+        html = html.replace(
+            /(<main class="content-wrapper">)[\s\S]*?(<\/main>)/,
+            `$1${ssrArticleHtml}$2`
+        );
+
+        res.send(html);
+    } catch (err) {
+        res.status(500).sendFile(path.join(__dirname, 'public/home.html'));
+    }
+});
+
 app.get('/municipio/:nombre', async (req, res) => {
-    const nombre = req.params.nombre;
-    const municipio = municipalities.find(m => m.name.toLowerCase() === nombre.toLowerCase());
+    const rawNombre = decodeURIComponent(req.params.nombre || '');
+    const targetSlug = slugifyMunicipio(rawNombre);
+    const municipio = municipalities.find(
+        m => m.name.toLowerCase() === rawNombre.toLowerCase() || slugifyMunicipio(m.name) === targetSlug
+    );
     
     // Si no existe el municipio, redirigir a home
     if (!municipio) return res.redirect('/');
 
-    // Renderizado básico para SEO
     const htmlPath = path.join(__dirname, 'public/home.html');
-    let html = fs.readFileSync(htmlPath, 'utf8');
-    
-    // Inyectar Meta Tags para SEO
+    const baseHtml = fs.readFileSync(htmlPath, 'utf8');
+    const canonicalSlug = slugifyMunicipio(municipio.name);
+    const canonicalUrl = `${SITE_URL}/municipio/${canonicalSlug}`;
     const seoTitle = `Noticias de ${municipio.name} | Intlax`;
     const seoDesc = `Descubre las noticias más recientes y relevantes de ${municipio.name}, Tlaxcala. Información actualizada al momento en Intlax.`;
-    
-    html = html.replace('<title>Noticias de Tlaxcala | Intlax</title>', `<title>${seoTitle}</title>`);
-    html = html.replace('</head>', `
-        <meta name="description" content="${seoDesc}">
-        <meta property="og:title" content="${seoTitle}">
-        <meta property="og:description" content="${seoDesc}">
-        <meta name="keywords" content="noticias, ${municipio.name}, tlaxcala, actualidad, eventos, reportes">
-    </head>`);
+
+    const jsonLd = {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: seoTitle,
+        description: seoDesc,
+        url: canonicalUrl,
+        isPartOf: {
+            '@type': 'WebSite',
+            name: 'Intlax',
+            url: `${SITE_URL}/`
+        }
+    };
+
+    const html = injectSsrLists(renderSeoHtml(baseHtml, {
+        title: seoTitle,
+        description: seoDesc,
+        keywords: `noticias, ${municipio.name}, tlaxcala, actualidad, eventos, reportes`,
+        canonicalUrl,
+        ogType: 'website',
+        jsonLd,
+        h1Text: `Noticias de ${municipio.name}, Tlaxcala`
+    }));
 
     res.send(html);
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+app.get('/api/v1/categoria/:nombre', async (req, res) => {
+    try {
+        const catKey = slugifyMunicipio(req.params.nombre || '');
+        const cat = CATEGORIES_MAP[catKey];
+        if (!cat) return res.status(404).json({ error: 'Categoría no encontrada' });
+        const rows = await getArticlesByCategory(catKey);
+        res.json({ categoria: cat.name, slug: catKey, descripcion: cat.desc, articulos: rows.map(formatearFront) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
 
-// Rutas Legales (Meta/WhatsApp API)
+app.get('/categoria/:nombre', async (req, res) => {
+    const catKey = slugifyMunicipio(req.params.nombre || '');
+    const cat = CATEGORIES_MAP[catKey];
+    if (!cat) return res.redirect('/');
+
+    try {
+        const htmlPath = path.join(__dirname, 'public/home.html');
+        const baseHtml = fs.readFileSync(htmlPath, 'utf8');
+        const rows = await getArticlesByCategory(catKey);
+        const canonicalUrl = `${SITE_URL}/categoria/${catKey}`;
+        const seoTitle = `Noticias de ${cat.name} en Tlaxcala | Intlax`;
+
+        const jsonLd = {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: seoTitle,
+            description: cat.desc,
+            url: canonicalUrl,
+            isPartOf: {
+                '@type': 'WebSite',
+                name: 'Intlax',
+                url: `${SITE_URL}/`
+            }
+        };
+
+        const html = injectSsrLists(renderSeoHtml(baseHtml, {
+            title: seoTitle,
+            description: cat.desc,
+            keywords: `noticias ${cat.name}, tlaxcala, ${cat.keywords.slice(0, 4).join(', ')}, Intlax`,
+            canonicalUrl,
+            ogType: 'website',
+            jsonLd,
+            h1Text: `Noticias de ${cat.name} en Tlaxcala`
+        }), rows.slice(0, 15));
+
+        res.send(html);
+    } catch (err) {
+        res.status(500).sendFile(path.join(__dirname, 'public/home.html'));
+    }
+});
+
+app.get(['/admin', '/admin.html'], (req, res) => {
+    if (process.env.NODE_ENV === 'production') {
+        if (!req.user) return res.redirect('/auth/google');
+        const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
+        if (req.user.rol !== 'admin' && req.user.email !== adminEmail) {
+            return res.status(403).send('Acceso denegado.');
+        }
+    }
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.sendFile(path.join(__dirname, 'public/admin.html'));
+});
+
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '7d', etag: true }));
+
+// Estándar RFC 9116 security.txt
+app.get('/.well-known/security.txt', (req, res) => {
+    res.type('text/plain');
+    res.sendFile(path.join(__dirname, 'public/.well-known/security.txt'));
+});
+
+// Rutas Legales y Editoriales
+app.get('/nosotros', (req, res) => res.sendFile(path.join(__dirname, 'public/nosotros.html')));
+app.get('/contacto', (req, res) => res.sendFile(path.join(__dirname, 'public/contacto.html')));
 app.get('/privacidad', (req, res) => res.sendFile(path.join(__dirname, 'public/privacidad.html')));
 app.get('/terminos', (req, res) => res.sendFile(path.join(__dirname, 'public/terminos.html')));
 
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public/home.html')));
+app.get('*', (req, res) => {
+    try {
+        const htmlPath = path.join(__dirname, 'public/home.html');
+        const baseHtml = fs.readFileSync(htmlPath, 'utf8');
+        const html = renderSeoHtml(baseHtml, {
+            title: 'Página no encontrada (404) | Intlax',
+            description: 'La página que buscas no existe en Intlax.',
+            canonicalUrl: `${SITE_URL}/`,
+            robots: 'noindex, nofollow'
+        }).replace(
+            /(<main class="content-wrapper">)[\s\S]*?(<\/main>)/,
+            `$1<div style="text-align:center; padding:80px 20px; color:#fff;"><h1 style="font-size:32px; font-weight:800; color:#FFCC00; margin-bottom:12px;">404 — Página no encontrada</h1><p style="color:#8E8E93; margin-bottom:24px;">La ruta que intentas abrir no existe o fue movida.</p><a href="/" style="display:inline-block; background:#FFCC00; color:#000; font-weight:800; padding:12px 24px; border-radius:12px; text-decoration:none;">Volver al inicio</a></div>$2`
+        );
+        res.status(404).send(html);
+    } catch (err) {
+        res.status(404).send('404 — Página no encontrada');
+    }
+});
 
 app.listen(PORT, async () => {
     console.log(`🚀 Intlax MariaDB v6.3.4 ACTIVO en puerto ${PORT}`);
     await initDB();
-    setTimeout(fetchAllRssFeeds, 5000);
-    setTimeout(deepCrawlKeywords, 15000); // 10 segundos después del RSS general
+    // setTimeout(fetchAllRssFeeds, 5000); // (DESACTIVADO: Solo noticias propias manuales)
+    // setTimeout(deepCrawlKeywords, 15000); // (DESACTIVADO: Solo noticias propias manuales)
 });

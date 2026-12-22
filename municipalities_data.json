@@ -27,6 +27,7 @@
   {"name": "Cuapiaxtla", "pop": 16222},
   {"name": "Apetatitlán de Antonio Carvajal", "pop": 16003},
   {"name": "Terrenate", "pop": 15475},
+  {"name": "Hueyotlipan", "pop": 15190},
   {"name": "Xicohtzinco", "pop": 14158},
   {"name": "Tetlatlahuca", "pop": 13561},
   {"name": "Tenancingo", "pop": 12974},
@@ -57,6 +58,5 @@
   {"name": "Santa Apolonia Teacalco", "pop": 4636},
   {"name": "San Jerónimo Zacualpan", "pop": 4092},
   {"name": "Lázaro Cárdenas", "pop": 3534},
-  {"name": "San Lucas Tecopilco", "pop": 3077},
-  {"name": "Santa Cruz Tlaxcala", "pop": 20387}
+  {"name": "San Lucas Tecopilco", "pop": 3077}
 ]

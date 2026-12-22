@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Intlax | Admin Master Dashboard</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;700;800&display=swap" rel="stylesheet">
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
@@ -132,9 +133,89 @@
             z-index: 100;
         }
 
-        @media (max-width: 600px) {
-            .stat-value { font-size: 22px; }
-            td:nth-child(3) { display: none; } /* Ocultar comentarios en móvil */
+        }
+
+        /* CMS Form & Manager Styles */
+        .cms-form {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .form-group-full {
+            grid-column: span 2;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .cms-label {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-sec);
+            font-weight: 700;
+        }
+        .cms-input, .cms-select, .cms-textarea {
+            background: #151518;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            color: var(--text);
+            padding: 12px 14px;
+            font-family: 'Outfit', sans-serif;
+            font-size: 13px;
+            transition: all 0.3s ease;
+        }
+        .cms-input:focus, .cms-select:focus, .cms-textarea:focus {
+            border-color: var(--accent);
+            outline: none;
+            box-shadow: 0 0 10px rgba(255,204,0,0.1);
+        }
+        .btn-cms-submit {
+            background: var(--accent);
+            color: #000;
+            border: none;
+            padding: 15px;
+            border-radius: 12px;
+            font-weight: 800;
+            font-size: 14px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: transform 0.2s, background 0.3s;
+        }
+        .btn-cms-submit:hover {
+            transform: translateY(-2px);
+            background: #e6b800;
+        }
+        .btn-delete {
+            background: var(--danger);
+            color: #fff;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-weight: 700;
+            cursor: pointer;
+            font-size: 11px;
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+        }
+        .btn-delete:hover {
+            background: #cc2f25;
+        }
+        @media (max-width: 768px) {
+            .cms-form {
+                grid-template-columns: 1fr;
+            }
+            .form-group-full {
+                grid-column: span 1;
+            }
         }
     </style>
 </head>
@@ -270,6 +351,74 @@
                 </div>
             </div>
 
+            <!-- SECCIÓN CMS: REDACTAR NUEVA NOTICIA (INTLAX PREMIUM) -->
+            <div class="section">
+                <h2 class="section-title"><i class='bx bxs-edit-location' style="color:var(--accent);"></i> 📝 REDACTAR NUEVA NOTICIA</h2>
+                <form id="cms-news-form" class="cms-form" onsubmit="publishManualNews(event)">
+                    <div class="form-group">
+                        <label class="cms-label" for="news-title">Título de la Noticia</label>
+                        <input type="text" id="news-title" class="cms-input" placeholder="Ej. Fuerte accidente vial en autopista Tlaxcala-Apizaco" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="cms-label" for="news-image">URL de la Imagen Destacada</label>
+                        <input type="url" id="news-image" class="cms-input" placeholder="https://ejemplo.com/imagen.jpg (Dejar vacío para placeholder)">
+                    </div>
+                    <div class="form-group-full">
+                        <label class="cms-label" for="news-summary">Resumen / Cuerpo del Artículo</label>
+                        <textarea id="news-summary" class="cms-textarea" rows="6" placeholder="Escribe el cuerpo de la noticia o el reporte de los acontecimientos aquí de forma detallada..." required></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label class="cms-label" for="news-category">Categoría de Impacto</label>
+                        <select id="news-category" class="cms-select">
+                            <option value="GENERAL">📰 General / Actualidad</option>
+                            <option value="POLITICA">⚖️ Política y Gobierno</option>
+                            <option value="ACCIDENTES">⚠️ Accidentes / Vialidad</option>
+                            <option value="SEGURIDAD">🚨 Seguridad / Alerta de Emergencia</option>
+                            <option value="COMUNIDAD">👥 Comunidad / Social</option>
+                            <option value="EVENTOS">🎉 Cultura / Eventos</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="cms-label" for="news-municipality">Municipio de Tlaxcala</label>
+                        <select id="news-municipality" class="cms-select">
+                            <option value="Tlaxcala">Tlaxcala</option>
+                            <option value="Apizaco">Apizaco</option>
+                            <option value="Huamantla">Huamantla</option>
+                            <option value="Chiautempan">Chiautempan</option>
+                            <option value="Calpulalpan">Calpulalpan</option>
+                            <option value="Zacatelco">Zacatelco</option>
+                            <option value="San Pablo del Monte">San Pablo del Monte</option>
+                            <option value="Tlaxco">Tlaxco</option>
+                            <option value="Yauhquemehcan">Yauhquemehcan</option>
+                            <option value="Contla de Juan Cuamatzi">Contla</option>
+                            <option value="Papalotla">Papalotla</option>
+                            <option value="Panotla">Panotla</option>
+                            <option value="Apetatitlán">Apetatitlán</option>
+                            <option value="Santa Cruz Tlaxcala">Santa Cruz Tlaxcala</option>
+                            <option value="Tetla de la Solidaridad">Tetla</option>
+                            <option value="Ixtacuixtla">Ixtacuixtla</option>
+                            <option value="Nativitas">Nativitas</option>
+                            <option value="Nanacamilpa">Nanacamilpa</option>
+                            <option value="Tepetitla de Lardizábal">Tepetitla</option>
+                            <option value="OTRO">Otro Municipio / General</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="cms-label" for="news-author">Autor / Redactor</label>
+                        <input type="text" id="news-author" class="cms-input" value="INTLAX" placeholder="Autor">
+                    </div>
+                    <div class="form-group">
+                        <label class="cms-label" for="news-source">Fuente de Información</label>
+                        <input type="text" id="news-source" class="cms-input" value="Intlax" placeholder="Fuente de la nota">
+                    </div>
+                    <div class="form-group-full" style="margin-top: 10px;">
+                        <button type="submit" class="btn-cms-submit">
+                            <i class='bx bx-send'></i> Publicar Nota Oficial en Intlax
+                        </button>
+                    </div>
+                </form>
+            </div>
+
             <div class="section">
                 <h2 class="section-title"><i class='bx bxs-institution' style="color:var(--accent);"></i> INVENTARIO MAESTRO DE MEDIOS</h2>
                 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px;" id="media-inventory-list">
@@ -373,7 +522,8 @@
                             <td><i class='bx bx-comment' style="color: #666;"></i> ${n.num_comentarios}</td>
                             <td><span class="fuente-badge">${n.fuente}</span></td>
                             <td>
-                                <a href="/noticias/${n.id}" class="btn btn-view btn-small"><i class='bx bx-link-external'></i> Ver</a>
+                                <a href="/noticias/${n.slug}" class="btn btn-view btn-small" target="_blank"><i class='bx bx-link-external'></i> Ver</a>
+                                <button onclick="deleteNews('${n.id}')" class="btn-delete"><i class='bx bxs-trash'></i> Eliminar</button>
                             </td>
                         </tr>
                     `).join('');
@@ -387,6 +537,67 @@
                 setTimeout(() => btn.classList.remove('bx-spin'), 500);
             }
         }
+
+        async function publishManualNews(event) {
+            event.preventDefault();
+            const btn = document.querySelector('.btn-cms-submit');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Publicando...";
+            btn.disabled = true;
+            
+            const payload = {
+                titulo: document.getElementById('news-title').value,
+                imageUrl: document.getElementById('news-image').value,
+                resumen: document.getElementById('news-summary').value,
+                categoria_impacto: document.getElementById('news-category').value,
+                municipio_tag: document.getElementById('news-municipality').value,
+                autor: document.getElementById('news-author').value,
+                fuente: document.getElementById('news-source').value
+            };
+            
+            try {
+                const res = await fetch('/api/v1/admin/noticias', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                if (res.ok) {
+                    alert('¡Noticia publicada con éxito!');
+                    document.getElementById('cms-news-form').reset();
+                    document.getElementById('news-author').value = 'INTLAX';
+                    document.getElementById('news-source').value = 'Intlax';
+                    init();
+                    initCharts();
+                } else {
+                    const err = await res.json();
+                    alert(`Error al publicar: ${err.error}`);
+                }
+            } catch (e) {
+                alert(`Error al conectar con el servidor: ${e.message}`);
+            } finally {
+                btn.innerHTML = originalText;
+                btn.disabled = false;
+            }
+        }
+
+        async function deleteNews(id) {
+            if (!confirm('¿Estás seguro de que deseas eliminar esta noticia?')) return;
+            try {
+                const res = await fetch(`/api/v1/admin/noticias/${id}`, { method: 'DELETE' });
+                if (res.ok) {
+                    alert('Noticia eliminada correctamente.');
+                    init();
+                    initCharts();
+                } else {
+                    const data = await res.json();
+                    alert(`Error al eliminar: ${data.error}`);
+                }
+            } catch (e) {
+                alert(`Error al eliminar: ${e.message}`);
+            }
+        }
+
         function toggleScraperModal() {
             const m = document.getElementById('scraper-modal');
             m.style.display = m.style.display === 'none' ? 'block' : 'none';

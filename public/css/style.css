@@ -903,7 +903,7 @@ body {
 .geo-map-bg {
     position: absolute;
     inset: 0;
-    background-image: url('/tlaxcala_cyberpunk_map.png');
+    background-image: url('/img/tlaxcala_map.jpg');
     background-size: cover;
     background-position: center;
     opacity: 0.3;
@@ -1452,4 +1452,134 @@ body {
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 1px;
+}
+
+/* Barra rápida de categorías y navegación desktop */
+.desktop-nav {
+    display: none;
+    align-items: center;
+    gap: 22px;
+}
+
+.desktop-nav a {
+    color: var(--text-sec);
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 700;
+    transition: color 0.2s ease;
+}
+
+.desktop-nav a:hover {
+    color: var(--accent);
+}
+
+.category-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    border-bottom: 1px solid var(--border-glass);
+    background: rgba(10, 10, 11, 0.85);
+}
+
+.category-bar::-webkit-scrollbar {
+    display: none;
+}
+
+.category-pill {
+    flex-shrink: 0;
+    padding: 6px 14px;
+    border-radius: 20px;
+    background: #18181B;
+    border: 1px solid #2A2A2E;
+    color: #E5E5EA;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 700;
+    transition: all 0.2s ease;
+}
+
+.category-pill:hover,
+.category-pill.active {
+    background: var(--accent);
+    color: #000;
+    border-color: var(--accent);
+}
+
+/* Diseño Responsivo Tablet y Desktop */
+@media (min-width: 768px) {
+    body {
+        padding-bottom: 40px;
+    }
+
+    .top-bar {
+        padding: 14px max(24px, calc((100vw - 1200px) / 2));
+    }
+
+    .desktop-nav {
+        display: flex;
+    }
+
+    .bottom-nav {
+        display: none;
+    }
+
+    .category-bar {
+        justify-content: center;
+        padding: 12px 24px;
+    }
+
+    .content-wrapper {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 10px 20px 0 20px;
+    }
+
+    #hero-container {
+        gap: 16px;
+        padding: 10px 0;
+    }
+
+    #hero-container > a {
+        width: 48%;
+    }
+
+    .hero-img-wrapper {
+        height: 300px;
+    }
+
+    .hero-title {
+        font-size: 22px;
+    }
+
+    .feed-list {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 18px;
+        padding: 16px 0;
+    }
+
+    .municipios-grid {
+        grid-template-columns: repeat(3, 1fr);
+    }
+
+    .foros-feed,
+    .news-page-container {
+        max-width: 780px;
+        margin: 0 auto;
+    }
+}
+
+@media (min-width: 1080px) {
+    .feed-list {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 20px;
+    }
+
+    .municipios-grid {
+        grid-template-columns: repeat(4, 1fr);
+    }
 }

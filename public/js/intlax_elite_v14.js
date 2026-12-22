@@ -2,9 +2,53 @@ let globalArticles = []; // Para acceder a ellos rápido al hacer click
 let currentGeoPolled = false;
 let searchDebounceTimeout = null;
 
+function escapeAttr(str = '') {
+    return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function initCookieConsent() {
+    const banner = document.getElementById('cookie-consent-banner');
+    if (!banner) return;
+    if (localStorage.getItem('intlax_cookie_consent')) return;
+    banner.style.display = 'block';
+    const acceptBtn = document.getElementById('btn-cookies-accept');
+    const essentialBtn = document.getElementById('btn-cookies-essential');
+    if (acceptBtn) {
+        acceptBtn.addEventListener('click', () => {
+            localStorage.setItem('intlax_cookie_consent', 'accepted');
+            banner.style.display = 'none';
+        });
+    }
+    if (essentialBtn) {
+        essentialBtn.addEventListener('click', () => {
+            localStorage.setItem('intlax_cookie_consent', 'essential');
+            banner.style.display = 'none';
+        });
+    }
+}
+
+function safeUrl(url = '', fallback = '#') {
+    const str = String(url || '').trim();
+    if (str.startsWith('https://') || str.startsWith('http://') || (str.startsWith('/') && !str.startsWith('//'))) {
+        return escapeAttr(str);
+    }
+    return fallback;
+}
+
+function slugifyMunicipio(name = '') {
+    return String(name)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     console.log('%c 🚀 Intlax v6.5.1 ACTIVO - Autonomous Intelligence Engine ', 'background: #FFCC00; color: #000; font-weight: bold; padding: 4px; border-radius: 4px;');
     localStorage.removeItem('intlax_loc_pref'); // Limpieza de rastro de versiones viejas
+    initCookieConsent();
     
     // El Router toma el control total si estamos en una noticia
     const isArticle = await handleRouting();
@@ -102,11 +146,25 @@ async function handleRouting() {
             await loadArticleBySlug(slug);
             return true;
         }
+    } else if (path.startsWith('/categoria/')) {
+        const catSlug = path.split('/').pop();
+        if (catSlug) {
+            console.log('🤖 Router: Detectada página de categoría:', catSlug);
+            await loadCategoria(decodeURIComponent(catSlug));
+            return true;
+        }
     } else if (path.startsWith('/municipio/')) {
-        const name = path.split('/').pop();
-        if (name) {
-            console.log('🤖 Router: Detectada página de municipio:', name);
-            await loadMunicipio(decodeURIComponent(name));
+        const slug = path.split('/').pop();
+        if (slug) {
+            console.log('🤖 Router: Detectada página de municipio:', slug);
+            try {
+                const res = await fetch('/api/v1/municipalities');
+                const municipalities = await res.json();
+                const found = municipalities.find(m => slugifyMunicipio(m.name) === slugifyMunicipio(decodeURIComponent(slug)));
+                await loadMunicipio(found ? found.name : decodeURIComponent(slug));
+            } catch (e) {
+                await loadMunicipio(decodeURIComponent(slug));
+            }
             return true;
         }
     }
@@ -119,19 +177,20 @@ async function loadArticleBySlug(slug) {
     if(window.hidePreloader) window.hidePreloader();
 
     try {
-        const res = await fetch('/api/v1/feed');
-        const data = await res.json();
-        const allArticles = [data.noticiaPrincipal, ...data.noticiasSecundarias];
-        let article = allArticles.find(a => a.slug === slug);
-        
+        const res2 = await fetch('/api/v1/noticias/' + encodeURIComponent(slug));
+        const data2 = await res2.json();
+        let article = data2 && data2.noticia ? data2.noticia : null;
+        let relacionadas = data2 && Array.isArray(data2.relacionadas) ? data2.relacionadas : [];
+
         if (!article) {
-            const res2 = await fetch('/api/v1/noticias/' + slug);
-            const data2 = await res2.json();
-            if (data2 && data2.noticia) article = data2.noticia;
+            const res = await fetch('/api/v1/feed');
+            const data = await res.json();
+            const allArticles = [data.noticiaPrincipal, ...data.noticiasSecundarias].filter(Boolean);
+            article = allArticles.find(a => a.slug === slug);
         }
 
         if (article) {
-            renderArticleDetail(article);
+            renderArticleDetail(article, relacionadas);
         } else {
             console.error('❌ Noticia no encontrada.');
             window.location.href = '/';
@@ -141,7 +200,8 @@ async function loadArticleBySlug(slug) {
     }
 }
 
-function renderArticleDetail(noticia) {
+function renderArticleDetail(noticia, relacionadas = []) {
+    document.title = `${noticia.title || 'Noticia'} | Intlax`;
     // DESBLOQUEO TOTAL DE SCROLL (Fuerza Bruta v9.5)
     window.scrollTo(0, 0);
     document.body.style.overflow = 'visible';
@@ -168,13 +228,29 @@ function renderArticleDetail(noticia) {
                 <span style="font-weight:800; font-size:18px; margin-left:10px;">Noticia en Vivo</span>
             </nav>
             
-            <img src="${noticia.imageUrl}" style="width:100%; height:320px; object-fit:cover; display:block;" onerror="this.src='/img/placeholder-noticia.jpg';">
+            <img src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title)}" style="width:100%; height:320px; object-fit:cover; display:block;" onerror="this.src='/img/placeholder-noticia.jpg';">
             <div style="padding:25px; color:#fff;">
-                <span style="color:var(--accent); font-weight:800; font-size:12px; text-transform:uppercase; letter-spacing:1.5px; margin-bottom:12px; display:block;">${noticia.source}</span>
-                <h1 style="font-size:28px; font-weight:800; margin-bottom:18px; line-height:1.2; letter-spacing:-0.5px;">${noticia.title}</h1>
-                <p style="color:var(--text-sec); font-size:17px; margin-bottom:30px; line-height:1.7;">${noticia.summary}</p>
+                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px; display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                    <a href="/" style="color:var(--accent); text-decoration:none; font-weight:600;">Inicio</a>
+                    <span>›</span>
+                    ${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO'
+                        ? `<a href="/municipio/${slugifyMunicipio(noticia.municipio_tag)}" style="color:#ccc; text-decoration:none;">${escapeAttr(noticia.municipio_tag)}</a><span>›</span>`
+                        : ''}
+                    <span style="color:#666; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:200px;">${escapeAttr(noticia.title)}</span>
+                </nav>
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                    <span style="color:var(--accent); font-weight:800; font-size:12px; text-transform:uppercase; letter-spacing:1.5px;">${escapeAttr(noticia.source || 'Intlax')}</span>
+                    <div style="color:#8E8E93; font-size:12px;">
+                        <span>Por ${escapeAttr(noticia.autor || noticia.source || 'Redacción Intlax')}</span> •
+                        <time>${noticia.fecha_publicacion ? new Date(noticia.fecha_publicacion).toLocaleDateString('es-MX', { year: 'numeric', month: 'short', day: 'numeric' }) : (noticia.time || 'Hoy')}</time>
+                    </div>
+                </div>
+                <h1 style="font-size:28px; font-weight:800; margin-bottom:18px; line-height:1.2; letter-spacing:-0.5px;">${escapeAttr(noticia.title)}</h1>
+                <div style="color:var(--text-sec); font-size:17px; margin-bottom:30px; line-height:1.7;">
+                    ${String(noticia.summary || '').split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p style="margin:0 0 14px 0;">${escapeAttr(p)}</p>`).join('')}
+                </div>
                 
-                <button onclick="window.open('${noticia.link}', '_blank')" class="btn-primary" style="width:100%; display:block; text-align:center; border:none; margin-bottom:15px; padding:18px; font-size:17px; border-radius:15px; box-shadow:0 10px 30px rgba(255,204,0,0.2); color:#000; font-weight:800; cursor:pointer;">VER NOTA COMPLETA</button>
+                ${(noticia.link && !String(noticia.link).includes('intlax.com')) ? `<a href="${safeUrl(noticia.link)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width:100%; display:block; text-align:center; text-decoration:none; border:none; margin-bottom:15px; padding:18px; font-size:17px; border-radius:15px; box-shadow:0 10px 30px rgba(255,204,0,0.2); color:#000; font-weight:800; box-sizing:border-box;">VER NOTA COMPLETA</a>` : ''}
                 
                 <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:40px;">
                     <button onclick="shareArticle('${(noticia.title || '').replace(/'/g, "\\\\'")}', window.location.origin + '/noticias/${noticia.slug}')" class="btn-secondary" style="display:flex; align-items:center; justify-content:center; gap:8px; padding:15px; border-radius:12px; font-size:15px; font-weight:700;">
@@ -204,7 +280,7 @@ function renderArticleDetail(noticia) {
                     </div>
                 </div>
 
-                <div class="card" style="padding:25px; background:#1C1C1E; border-radius:20px; border:1px solid #333;">
+                <div class="card" style="padding:25px; background:#1C1C1E; border-radius:20px; border:1px solid #333; margin-bottom:25px;">
                     <h3 style="font-size:19px; font-weight:800; margin-bottom:18px; display:flex; align-items:center; gap:10px;"><i class='bx bxs-group' style="color:var(--accent); font-size:24px;"></i> Comunidad</h3>
                     <div id="comments-router-box">
                         <p style="color:#666; font-size:14px; text-align:center; padding:20px;">Cargando opiniones...</p>
@@ -214,6 +290,23 @@ function renderArticleDetail(noticia) {
                         <button onclick="postCommentApp('${noticia.id}')" style="width:100%; background:var(--accent); border:none; padding:15px; border-radius:12px; font-weight:800; margin-top:15px; cursor:pointer;">Publicar opinión</button>
                     </div>
                 </div>
+
+                ${relacionadas && relacionadas.length > 0 ? `
+                <section aria-label="Noticias relacionadas" style="margin-top:25px;">
+                    <h2 style="font-size:18px; font-weight:800; margin-bottom:14px; color:#fff;">Noticias relacionadas</h2>
+                    <div style="display:grid; gap:12px;">
+                        ${relacionadas.map(rel => `
+                            <a href="/noticias/${rel.slug}" style="display:flex; gap:12px; align-items:center; background:#1C1C1E; border:1px solid #2C2C2E; border-radius:14px; padding:10px; text-decoration:none; color:#fff;">
+                                <img src="${rel.imageUrl}" alt="${escapeAttr(rel.title)}" loading="lazy" decoding="async" style="width:76px; height:76px; object-fit:cover; border-radius:10px; flex-shrink:0;" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                                <div style="min-width:0;">
+                                    <span style="font-size:11px; color:var(--accent); font-weight:700; text-transform:uppercase;">${escapeAttr(rel.source || 'Intlax')}</span>
+                                    <h3 style="font-size:14px; font-weight:700; line-height:1.3; margin:4px 0 0 0; color:#fff;">${escapeAttr(rel.title)}</h3>
+                                </div>
+                            </a>
+                        `).join('')}
+                    </div>
+                </section>
+                ` : ''}
             </div>
         </div>
     `;
@@ -309,10 +402,10 @@ async function fetchCommentsForRouter(noticiaId) {
                 html += `
                     <div style="background:#252527; padding:12px; border-radius:12px; margin-bottom:12px; border-left:3px solid var(--accent);">
                         <div style="display:flex; align-items:center; gap:8px; font-weight:700; font-size:13px; margin-bottom:4px;">
-                            <img src="${c.foto_perfil}" style="width:22px; height:22px; border-radius:50%;">
-                            <span>${c.usuario_nombre}</span>
+                            <img src="${safeUrl(c.foto_perfil, '/favicon.png')}" alt="Avatar" style="width:22px; height:22px; border-radius:50%;">
+                            <span>${escapeAttr(c.usuario_nombre || 'Ciudadano Anónimo')}</span>
                         </div>
-                        <p style="font-size:14px; color:#ddd; margin:0;">${c.comentario}</p>
+                        <p style="font-size:14px; color:#ddd; margin:0;">${escapeAttr(c.comentario)}</p>
                     </div>
                 `;
             });
@@ -445,7 +538,7 @@ function renderFeed(noticias) {
         feedHTML += `
             <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit;">
                 <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.05}s">
-                    <img class="news-thumb" src="${noticia.imageUrl}" alt="${noticia.source}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                    <img class="news-thumb" loading="lazy" decoding="async" src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title || noticia.titulo || noticia.source)}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
                     <div class="news-info">
                         <div class="news-meta">
                              <span style="color:var(--accent); font-weight:700;">${noticia.source}</span>
@@ -655,7 +748,7 @@ function renderSearchResults(resultados) {
             feedHTML += `
                 <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit;">
                     <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.05}s">
-                        <img class="news-thumb" src="${noticia.imageUrl}" alt="${noticia.source}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                        <img class="news-thumb" loading="lazy" decoding="async" src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title || noticia.titulo || noticia.source)}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
                         <div class="news-info">
                             <h3 class="news-title">${noticia.title || noticia.titulo || 'Sin título'}</h3>
                             <div class="news-bottom">
@@ -760,10 +853,10 @@ async function renderForosView(categoria = 'Todo') {
                     <div class="foro-comments-section">
                         ${item.comentarios_destacados.length > 0 ? item.comentarios_destacados.slice(0, 2).map(c => `
                             <div class="foro-comment-item">
-                                <img src="${c.foto_perfil}" class="foro-comment-avatar">
+                                <img src="${safeUrl(c.foto_perfil, '/favicon.png')}" alt="Avatar" class="foro-comment-avatar">
                                 <div class="foro-comment-content">
-                                    <p class="foro-comment-user">${c.usuario_nombre}</p>
-                                    <p class="foro-comment-text">${c.comentario}</p>
+                                    <p class="foro-comment-user">${escapeAttr(c.usuario_nombre || 'Ciudadano Anónimo')}</p>
+                                    <p class="foro-comment-text">${escapeAttr(c.comentario)}</p>
                                 </div>
                             </div>
                         `).join('') : '<p style="font-size:12px; color:#666; text-align:center; padding:10px;">¡Sé el primero en comentar!</p>'}
@@ -990,8 +1083,9 @@ async function renderMunicipalities() {
 
         let html = '';
         municipalities.forEach(m => {
+            const mSlug = slugifyMunicipio(m.name);
             html += `
-                <a href="/municipio/${m.name.toLowerCase()}" class="municipio-card" onclick="event.preventDefault(); navigateToMunicipio('${m.name}')">
+                <a href="/municipio/${mSlug}" class="municipio-card" onclick="event.preventDefault(); navigateToMunicipio('${m.name.replace(/'/g, "\\'")}')">
                     <span class="municipio-name">${m.name}</span>
                     <span class="municipio-pop">${m.pop.toLocaleString()} Hab.</span>
                 </a>
@@ -1005,8 +1099,66 @@ async function renderMunicipalities() {
     }
 }
 
+async function loadCategoria(slug) {
+    const preloader = document.getElementById('preloader');
+    if (preloader) preloader.classList.remove('preloader-hidden');
+    try {
+        const res = await fetch(`/api/v1/categoria/${encodeURIComponent(slug)}`);
+        if (!res.ok) {
+            window.location.href = '/';
+            return;
+        }
+        const data = await res.json();
+        const searchBtn = document.getElementById('nav-search');
+        if (searchBtn) searchBtn.click();
+        renderCategoriaView(data.categoria, data.descripcion, data.articulos || []);
+        if (preloader) preloader.classList.add('preloader-hidden');
+    } catch (e) {
+        console.error('Error cargando categoría:', e);
+        if (preloader) preloader.classList.add('preloader-hidden');
+    }
+}
+
+function renderCategoriaView(catName, catDesc, articles) {
+    document.title = `Noticias de ${catName} en Tlaxcala | Intlax`;
+    const container = document.getElementById('contenedor-resultados-busqueda');
+    const municipiosSection = document.getElementById('municipios-section');
+    if (municipiosSection) municipiosSection.classList.add('hidden');
+
+    let html = `
+        <div class="municipio-detail-header" style="padding: 20px; background: linear-gradient(to bottom, #151517, #0A0A0B); border-bottom: 1px solid #222; margin-bottom: 15px;">
+            <h1 style="font-size: 24px; font-weight: 800; color: #fff; margin-bottom: 5px;">Noticias de ${escapeAttr(catName)}</h1>
+            <p style="color: #8E8E93; font-size: 13px; margin: 0;">${escapeAttr(catDesc || 'Tlaxcala en tiempo real')}</p>
+        </div>
+    `;
+
+    if (articles && articles.length > 0) {
+        articles.forEach((noticia, index) => {
+            html += `
+                <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit;">
+                    <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.05}s">
+                        <img class="news-thumb" loading="lazy" decoding="async" src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title || noticia.titulo || noticia.source)}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                        <div class="news-info">
+                            <h3 class="news-title">${noticia.title || noticia.titulo || 'Sin título'}</h3>
+                            <div class="news-bottom">
+                                <div class="news-meta">
+                                    <span style="color:var(--accent); font-weight:700;">${noticia.source || noticia.fuente || 'Intlax'}</span>
+                                    <span>• ${((noticia.views || noticia.vistas || 0)/1000).toFixed(1)}K lecturas</span>
+                                </div>
+                            </div>
+                        </div>
+                    </article>
+                </a>
+            `;
+        });
+    } else {
+        html += `<div class="empty-state"><i class='bx bx-news'></i><p>No hay noticias recientes en esta categoría.</p></div>`;
+    }
+    if (container) container.innerHTML = html;
+}
+
 async function navigateToMunicipio(name) {
-    window.history.pushState({}, '', `/municipio/${name.toLowerCase()}`);
+    window.history.pushState({}, '', `/municipio/${slugifyMunicipio(name)}`);
     await loadMunicipio(name);
 }
 
@@ -1032,6 +1184,7 @@ async function loadMunicipio(name) {
 }
 
 function renderMunicipioView(name, articles) {
+    document.title = `Noticias de ${name} | Intlax`;
     const container = document.getElementById('contenedor-resultados-busqueda');
     const input = document.getElementById('input-busqueda');
     const municipiosSection = document.getElementById('municipios-section');
@@ -1041,7 +1194,7 @@ function renderMunicipioView(name, articles) {
     
     let html = `
         <div class="municipio-detail-header" style="padding: 20px; background: linear-gradient(to bottom, #151517, #0A0A0B); border-bottom: 1px solid #222; margin-bottom: 15px;">
-            <h2 style="font-size: 24px; font-weight: 800; color: #fff; margin-bottom: 5px;">Noticias de ${name}</h2>
+            <h1 style="font-size: 24px; font-weight: 800; color: #fff; margin-bottom: 5px;">Noticias de ${name}</h1>
             <p style="color: var(--accent); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;">Archivo Local • Tlaxcala</p>
         </div>
     `;
@@ -1051,7 +1204,7 @@ function renderMunicipioView(name, articles) {
             html += `
                 <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit;">
                     <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.05}s">
-                        <img class="news-thumb" src="${noticia.imageUrl}" alt="${noticia.source}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                        <img class="news-thumb" loading="lazy" decoding="async" src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title || noticia.titulo || noticia.source)}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
                         <div class="news-info">
                             <h3 class="news-title">${noticia.title || noticia.titulo || 'Sin título'}</h3>
                             <div class="news-bottom">
