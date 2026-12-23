@@ -213,10 +213,12 @@ async function loadArticleBySlug(slug) {
 
 function renderArticleDetail(noticia, relacionadas = []) {
     document.title = `${noticia.title || 'Noticia'} | Intlax`;
-    // DESBLOQUEO TOTAL DE SCROLL (Fuerza Bruta v9.5)
+    // Prevención estricta de desbordamiento horizontal en la vista de nota
     window.scrollTo(0, 0);
-    document.body.style.overflow = 'visible';
-    document.documentElement.style.overflow = 'visible';
+    document.body.style.overflowX = 'hidden';
+    document.documentElement.style.overflowX = 'hidden';
+    document.body.style.overflowY = 'auto';
+    document.documentElement.style.overflowY = 'auto';
     document.body.style.height = 'auto';
     document.documentElement.style.height = 'auto';
     
@@ -227,24 +229,34 @@ function renderArticleDetail(noticia, relacionadas = []) {
     });
 
     const mainContainer = document.querySelector('main') || document.body;
+    mainContainer.style.padding = '0';
+    mainContainer.style.width = '100%';
+    mainContainer.style.maxWidth = '100%';
+    mainContainer.style.overflowX = 'clip';
+
+    window.__currentArticleGallery = [
+        { url: noticia.imageUrl, caption: noticia.portadaCaption || noticia.title },
+        ...((Array.isArray(noticia.galeria) ? noticia.galeria : []).map(item => (
+            typeof item === 'string' ? { url: item, caption: '' } : { url: item.url, caption: item.caption || '' }
+        )))
+    ];
     
     const pct = Math.round((noticia.puntuacion || 3) / 5 * 100);
     const barCol = (noticia.puntuacion || 3) >= 4 ? '#22C55E' : '#FFCC00';
 
-    // Usamos posicionamiento relativo y forzamos altura automática
     mainContainer.innerHTML = `
-        <div class="news-page-container" style="background:var(--bg-main); width:100%; min-height:100vh; height:auto; position:relative; z-index:9000; padding-bottom:100px; display:block;">
-            <nav style="padding:15px; background:rgba(18,18,18,0.95); backdrop-filter:blur(15px); position:sticky; top:0; border-bottom:1px solid #333; display:flex; align-items:center; z-index:9001;">
+        <div class="news-page-container" style="background:var(--bg-main); width:100%; max-width:820px; margin:0 auto; min-height:100vh; height:auto; position:relative; z-index:9000; padding-bottom:100px; display:block; overflow-x:clip; box-sizing:border-box;">
+            <nav style="padding:14px 16px; background:rgba(18,18,18,0.95); backdrop-filter:blur(15px); position:sticky; top:0; border-bottom:1px solid #333; display:flex; align-items:center; z-index:9001;">
                 <a href="/" style="color:#fff; font-size:32px; text-decoration:none; display:flex; align-items:center;"><i class='bx bx-chevron-left'></i></a>
-                <span style="font-weight:800; font-size:18px; margin-left:10px;">Noticia en Vivo</span>
+                <span style="font-weight:800; font-size:18px; margin-left:8px;">Noticia en Vivo</span>
             </nav>
             
-            <figure style="margin:0; background:#161618; border-bottom:1px solid #2C2C2E;">
-                <img src="${noticia.imageUrl}" alt="${escapeAttr(noticia.portadaCaption || noticia.title)}" style="width:100%; height:320px; object-fit:cover; display:block;" onerror="this.src='/img/placeholder-noticia.jpg';">
-                ${noticia.portadaCaption ? `<figcaption style="padding:10px 20px; font-size:13px; line-height:1.45; color:#A1A1A6;">${escapeAttr(noticia.portadaCaption)}</figcaption>` : ''}
+            <figure style="margin:0; background:#111113; border-bottom:1px solid #2C2C2E; width:100%; overflow:hidden;">
+                <img src="${noticia.imageUrl}" alt="${escapeAttr(noticia.portadaCaption || noticia.title)}" onclick="window.openGalleryLightbox(0)" style="width:100%; height:auto; max-height:78vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;" onerror="this.src='/img/placeholder-noticia.jpg';">
+                ${noticia.portadaCaption ? `<figcaption style="padding:10px 18px; font-size:13px; line-height:1.45; color:#A1A1A6;">${escapeAttr(noticia.portadaCaption)}</figcaption>` : ''}
             </figure>
-            <div style="padding:25px; color:#fff;">
-                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px; display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+            <div style="padding:20px 18px; color:#fff; width:100%; max-width:100%; min-width:0; box-sizing:border-box; overflow-wrap:anywhere;">
+                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px; display:flex; flex-wrap:wrap; align-items:center; gap:6px; max-width:100%;">
                     <a href="/" style="color:var(--accent); text-decoration:none; font-weight:600;">Inicio</a>
                     <span>›</span>
                     ${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO'
@@ -259,28 +271,28 @@ function renderArticleDetail(noticia, relacionadas = []) {
                         <time>${noticia.fecha_publicacion ? new Date(noticia.fecha_publicacion).toLocaleDateString('es-MX', { year: 'numeric', month: 'short', day: 'numeric' }) : (noticia.time || 'Hoy')}</time>
                     </div>
                 </div>
-                <h1 style="font-size:28px; font-weight:800; margin-bottom:20px; line-height:1.2; letter-spacing:-0.5px;">${escapeAttr(noticia.title)}</h1>
-                <div style="color:var(--text-sec); font-size:17px; margin-bottom:26px; line-height:1.8;">
+                <h1 style="font-size:26px; font-weight:800; margin-bottom:20px; line-height:1.22; letter-spacing:-0.4px; overflow-wrap:anywhere;">${escapeAttr(noticia.title)}</h1>
+                <div style="color:var(--text-sec); font-size:17px; margin-bottom:26px; line-height:1.8; overflow-wrap:anywhere;">
                     ${formatEditorialHtml(noticia.summary || '')}
                 </div>
                 ${(Array.isArray(noticia.galeria) && noticia.galeria.length > 0) ? `
-                <section aria-label="Galería de fotos" style="margin:0 0 32px 0;">
+                <section aria-label="Galería de fotos" style="margin:0 0 32px 0; width:100%; max-width:100%; overflow:hidden;">
                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
                         <h2 style="font-size:18px; font-weight:800; color:var(--accent); margin:0; display:flex; align-items:center; gap:8px;"><i class='bx bx-images'></i> Galería del evento</h2>
                         <span id="carousel-counter" style="font-size:12px; font-weight:700; color:#FFCC00; background:rgba(255,204,0,0.12); border:1px solid rgba(255,204,0,0.35); padding:4px 10px; border-radius:999px;">1 / ${noticia.galeria.length}</span>
                     </div>
-                    <div style="position:relative;">
-                        <button type="button" aria-label="Foto anterior" onclick="window.moveArticleCarousel(-1)" style="position:absolute; left:10px; top:120px; z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid rgba(255,204,0,0.5); background:rgba(12,12,14,0.82); color:#FFCC00; font-size:22px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(6px);"><i class='bx bx-chevron-left'></i></button>
-                        <button type="button" aria-label="Foto siguiente" onclick="window.moveArticleCarousel(1)" style="position:absolute; right:10px; top:120px; z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid rgba(255,204,0,0.5); background:rgba(12,12,14,0.82); color:#FFCC00; font-size:22px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(6px);"><i class='bx bx-chevron-right'></i></button>
-                        <div id="article-carousel-track" onscroll="window.syncArticleCarouselCounter()" style="display:flex; gap:14px; overflow-x:auto; scroll-snap-type:x mandatory; scroll-behavior:smooth; padding-bottom:8px; -webkit-overflow-scrolling:touch; scrollbar-width:none;">
+                    <div style="position:relative; width:100%; max-width:100%;">
+                        <button type="button" aria-label="Foto anterior" onclick="window.moveArticleCarousel(-1)" style="position:absolute; left:8px; top:42%; transform:translateY(-50%); z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid rgba(255,204,0,0.5); background:rgba(12,12,14,0.85); color:#FFCC00; font-size:22px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(6px);"><i class='bx bx-chevron-left'></i></button>
+                        <button type="button" aria-label="Foto siguiente" onclick="window.moveArticleCarousel(1)" style="position:absolute; right:8px; top:42%; transform:translateY(-50%); z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid rgba(255,204,0,0.5); background:rgba(12,12,14,0.85); color:#FFCC00; font-size:22px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(6px);"><i class='bx bx-chevron-right'></i></button>
+                        <div id="article-carousel-track" onscroll="window.syncArticleCarouselCounter()" style="display:flex; align-items:center; gap:14px; width:100%; max-width:100%; overflow-x:auto; scroll-snap-type:x mandatory; scroll-behavior:smooth; padding-bottom:8px; -webkit-overflow-scrolling:touch; scrollbar-width:none; box-sizing:border-box;">
                             ${noticia.galeria.map((item, idx) => {
                                 const url = typeof item === 'string' ? item : item.url;
                                 const caption = typeof item === 'string' ? '' : (item.caption || '');
-                                return `<figure data-slide-idx="${idx}" style="flex:0 0 92%; max-width:560px; scroll-snap-align:center; margin:0; background:linear-gradient(180deg, #1E1C14 0%, #161618 100%); border:1px solid rgba(255,204,0,0.28); border-radius:16px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.35);">
-                                    <a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer" style="display:block; position:relative;">
-                                        <img src="${safeUrl(url)}" alt="${escapeAttr(caption || `${noticia.title} - Foto ${idx + 2}`)}" loading="lazy" style="width:100%; height:260px; object-fit:cover; display:block;" onerror="this.closest('figure').style.display='none';">
-                                        <span style="position:absolute; top:10px; right:10px; background:rgba(0,0,0,0.65); color:#fff; font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px;"><i class='bx bx-expand'></i> Ver</span>
-                                    </a>
+                                return `<figure data-slide-idx="${idx}" style="flex:0 0 92%; max-width:560px; scroll-snap-align:center; margin:0; background:#141416; border:1px solid rgba(255,204,0,0.28); border-radius:16px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.35);">
+                                    <div onclick="window.openGalleryLightbox(${idx + 1})" style="display:flex; align-items:center; justify-content:center; position:relative; background:#111113; cursor:zoom-in;">
+                                        <img src="${safeUrl(url)}" alt="${escapeAttr(caption || `${noticia.title} - Foto ${idx + 2}`)}" loading="lazy" style="width:100%; height:auto; max-height:65vh; object-fit:contain; display:block; margin:0 auto;" onerror="this.closest('figure').style.display='none';">
+                                        <span style="position:absolute; top:10px; right:10px; background:rgba(0,0,0,0.68); color:#fff; font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px;"><i class='bx bx-expand'></i> Ampliar</span>
+                                    </div>
                                     ${caption ? `<figcaption style="padding:12px 14px; font-size:13px; line-height:1.45; color:#E5E5EA; border-top:1px solid rgba(255,204,0,0.18);">${escapeAttr(caption)}</figcaption>` : ''}
                                 </figure>`;
                             }).join('')}
@@ -338,7 +350,7 @@ function renderArticleDetail(noticia, relacionadas = []) {
                     <div style="display:grid; gap:12px;">
                         ${relacionadas.map(rel => `
                             <a href="/noticias/${rel.slug}" style="display:flex; gap:12px; align-items:center; background:#1C1C1E; border:1px solid #2C2C2E; border-radius:14px; padding:10px; text-decoration:none; color:#fff;">
-                                <img src="${rel.imageUrl}" alt="${escapeAttr(rel.title)}" loading="lazy" decoding="async" style="width:76px; height:76px; object-fit:cover; border-radius:10px; flex-shrink:0;" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                                <img src="${rel.imageUrl}" alt="${escapeAttr(rel.title)}" loading="lazy" decoding="async" style="width:96px; height:auto; max-height:80px; object-fit:contain; background:#111113; border-radius:10px; flex-shrink:0;" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
                                 <div style="min-width:0;">
                                     <span style="font-size:11px; color:var(--accent); font-weight:700; text-transform:uppercase;">${escapeAttr(rel.source || 'Intlax')}</span>
                                     <h3 style="font-size:14px; font-weight:700; line-height:1.3; margin:4px 0 0 0; color:#fff;">${escapeAttr(rel.title)}</h3>
@@ -518,13 +530,18 @@ async function fetchNews(params = '') {
         
         globalArticles = principal ? [principal, ...secundarias] : secundarias;
         
-        // Carrusel: Principal + 2 primeras disponibles
-        const heroArticles = principal ? [principal, ...secundarias.slice(0, 2)] : secundarias.slice(0, 3);
-        // Feed: El resto
-        const feedArticles = principal ? secundarias.slice(2) : secundarias.slice(3);
+        // Carrusel principal: hasta 3 noticias destacadas
+        const heroArticles = globalArticles.slice(0, 3);
+        // Últimas noticias: siempre mostramos todas las notas recientes (evita pantalla vacía)
+        const feedArticles = globalArticles;
+        // Lo más visto: desde la API o ordenado por vistas
+        const mostViewed = Array.isArray(data.loMasVisto) && data.loMasVisto.length > 0
+            ? data.loMasVisto
+            : [...globalArticles].sort((a, b) => (b.views || b.vistas || 0) - (a.views || a.vistas || 0)).slice(0, 6);
 
         renderHeroCarousel(heroArticles);
         renderFeed(feedArticles);
+        renderMostViewed(mostViewed);
         attachClickBindings();
 
         // Ocultar preloader con clase suave
@@ -535,32 +552,46 @@ async function fetchNews(params = '') {
     }
 }
 
+function stripEditorialMarkers(text) {
+    return String(text || '')
+        .replace(/\[\[FOTO:[^\]]+\]\]/g, ' ')
+        .replace(/(^|\n)\s*(##|>)\s+/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 function renderHeroCarousel(noticias) {
     const heroContainer = document.getElementById('hero-container');
+    if(!heroContainer) return;
     if(!noticias || noticias.length === 0 || !noticias[0]) {
-        console.warn('⚠️ No hay noticias para el carrusel, intentando recarga...');
         heroContainer.innerHTML = '<div style="padding:20px; color:#666;">Cargando carrusel...</div>';
         return;
     }
     
-    // Filtramos posibles noticias nulas
     const validas = noticias.filter(n => n && n.title);
     
     let carouselHTML = '';
     validas.forEach(noticia => {
+        const imgSrc = noticia.imageUrl || '/img/placeholder-noticia.jpg';
+        const safeTitle = escapeAttr(noticia.title);
+        const excerpt = stripEditorialMarkers(noticia.summary || '').slice(0, 120);
         carouselHTML += `
             <a href="/noticias/${noticia.slug}" class="hero-card-link" style="text-decoration:none; color:inherit;">
                 <div class="hero-card" data-id="${noticia.id}">
-                    <div class="hero-img-wrapper" style="background:#1a1a1c;">
-                        <img src="${noticia.imageUrl}" alt="${noticia.title}" style="width:100%; height:100%; object-fit:cover;" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
-                        <div class="hero-gradient" style="position:absolute; inset:0; background:linear-gradient(to top, rgba(0,0,0,0.9) 0%, transparent 70%); padding:15px; display:flex; flex-direction:column; justify-content:flex-end;">
-                            <div class="hero-meta" style="margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
-                                <span class="tag" style="color:var(--accent); font-weight:800; font-size:11px;">${noticia.source}</span>
-                                <span style="background:rgba(255,204,0,0.2); color:var(--accent); padding:2px 8px; border-radius:10px; font-size:10px; font-weight:800; display:flex; align-items:center; gap:3px;">
+                    <div class="hero-card-inner">
+                        <div class="hero-img-wrapper">
+                            <img src="${safeUrl(imgSrc)}" alt="${safeTitle}" loading="eager" decoding="async" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                        </div>
+                        <div class="hero-body">
+                            <div class="hero-meta">
+                                <span class="tag">${escapeAttr(noticia.municipio_tag && noticia.municipio_tag !== 'OTRO' ? `${noticia.source || 'Intlax'} · ${noticia.municipio_tag}` : (noticia.source || 'Intlax'))}</span>
+                                <span style="background:rgba(255,204,0,0.16); color:var(--accent); padding:2px 8px; border-radius:10px; font-size:10px; font-weight:800; display:flex; align-items:center; gap:3px;">
                                     <i class='bx bxs-star'></i> ${noticia.puntuacion || 3}
                                 </span>
                             </div>
-                            <h2 class="hero-title" style="font-size:18px; font-weight:800; color:#fff; line-height:1.2;">${noticia.title}</h2>
+                            <h2 class="hero-title">${safeTitle}</h2>
+                            ${excerpt ? `<p class="news-excerpt">${escapeAttr(excerpt)}…</p>` : ''}
                         </div>
                     </div>
                 </div>
@@ -573,25 +604,40 @@ function renderHeroCarousel(noticias) {
 
 function renderFeed(noticias) {
     const feedContainer = document.getElementById('feed-container');
+    if(!feedContainer) return;
+    if(!noticias || noticias.length === 0) {
+        feedContainer.innerHTML = '<div style="padding:20px; color:#8E8E93;">Aún no hay noticias publicadas.</div>';
+        return;
+    }
     let feedHTML = '';
     
     noticias.forEach((noticia, index) => {
+        const imgSrc = noticia.imageUrl || '/img/placeholder-noticia.jpg';
+        const safeTitle = escapeAttr(noticia.title || noticia.titulo || noticia.source || 'Noticia');
+        const excerpt = stripEditorialMarkers(noticia.summary || '').slice(0, 140);
+        const dateLabel = noticia.fecha_publicacion
+            ? new Date(noticia.fecha_publicacion).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
+            : (noticia.time || 'Hoy');
         feedHTML += `
-            <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit;">
-                <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.05}s">
-                    <img class="news-thumb" loading="lazy" decoding="async" src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title || noticia.titulo || noticia.source)}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
-                    <div class="news-info">
-                        <div class="news-meta">
-                             <span style="color:var(--accent); font-weight:700;">${noticia.source}</span>
+            <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit; display:block; min-width:0;">
+                <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.04}s">
+                    <div class="news-thumb-wrap">
+                        <img class="news-thumb" loading="lazy" decoding="async" src="${safeUrl(imgSrc)}" alt="${safeTitle}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                    </div>
+                    <div class="news-info" style="min-width:0; flex:1;">
+                        <div class="news-meta" style="justify-content:space-between; width:100%; margin-bottom:4px;">
+                            <span style="color:var(--accent); font-weight:800; text-transform:uppercase;">${escapeAttr(noticia.categoria_impacto || noticia.source || 'Intlax')}</span>
+                            <span>${escapeAttr(dateLabel)}</span>
                         </div>
-                        <h3 class="news-title">${noticia.title}</h3>
+                        <h3 class="news-title">${safeTitle}</h3>
+                        ${excerpt ? `<p class="news-excerpt">${escapeAttr(excerpt)}…</p>` : ''}
                         <div class="news-bottom">
                             <div class="news-meta" style="display:flex; align-items:center; gap:10px;">
                                 <span style="display:flex; align-items:center; gap:3px; color:var(--accent); font-weight:800;"><i class='bx bxs-star'></i> ${noticia.puntuacion || 3}</span>
-                                <span>${(noticia.views/1000).toFixed(1)}K lecturas</span>
+                                <span>${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO' ? escapeAttr(noticia.municipio_tag) : `${noticia.views || 0} lecturas`}</span>
                             </div>
                             <div class="news-actions">
-                                <i class='bx bx-share-alt' onclick="event.preventDefault(); shareArticle('${(noticia.title || '').replace(/'/g, "\\\\'")}', window.location.origin + '/noticias/${noticia.slug}')"></i>
+                                <i class='bx bx-share-alt' onclick="event.preventDefault(); event.stopPropagation(); shareArticle('${(noticia.title || '').replace(/'/g, "\\\\'")}', window.location.origin + '/noticias/${noticia.slug}')"></i>
                             </div>
                         </div>
                     </div>
@@ -601,6 +647,33 @@ function renderFeed(noticias) {
     });
     
     feedContainer.innerHTML = feedHTML;
+}
+
+function renderMostViewed(noticias) {
+    const container = document.getElementById('most-viewed-container');
+    if(!container) return;
+    if(!noticias || noticias.length === 0) {
+        container.innerHTML = '<div style="padding:12px 0; color:#8E8E93;">Sin datos de lectura todavía.</div>';
+        return;
+    }
+    container.innerHTML = noticias.map((noticia, idx) => {
+        const imgSrc = noticia.imageUrl || '/img/placeholder-noticia.jpg';
+        const safeTitle = escapeAttr(noticia.title || noticia.titulo || 'Noticia');
+        const views = Number(noticia.views || noticia.vistas || 0);
+        return `
+            <a href="/noticias/${noticia.slug}" class="most-viewed-item">
+                <span class="most-viewed-rank">${String(idx + 1).padStart(2, '0')}</span>
+                <img class="most-viewed-thumb" loading="lazy" decoding="async" src="${safeUrl(imgSrc)}" alt="${safeTitle}" onerror="this.onerror=null; this.src='/img/placeholder-noticia.jpg';">
+                <div class="most-viewed-info">
+                    <div class="news-meta">
+                        <span style="color:var(--accent); font-weight:800; text-transform:uppercase;">${escapeAttr(noticia.categoria_impacto || 'Intlax')}</span>
+                        <span>${views} ${views === 1 ? 'lectura' : 'lecturas'}</span>
+                    </div>
+                    <h3>${safeTitle}</h3>
+                </div>
+            </a>
+        `;
+    }).join('');
 }
 
 function attachClickBindings() {
@@ -1295,10 +1368,8 @@ function formatEditorialHtml(text) {
             const url = photoMatch[1].trim();
             const caption = (photoMatch[2] || '').trim();
             if (!/^(\/|https?:\/\/)/i.test(url)) return '';
-            return `<figure style="margin:24px 0; background:#161618; border:1px solid rgba(255,204,0,0.22); border-radius:14px; overflow:hidden;">
-                <a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer" style="display:block;">
-                    <img src="${safeUrl(url)}" alt="${escapeAttr(caption || 'Imagen de la nota')}" loading="lazy" style="width:100%; height:auto; max-height:420px; object-fit:cover; display:block;">
-                </a>
+            return `<figure style="margin:24px 0; background:#111113; border:1px solid rgba(255,204,0,0.22); border-radius:14px; overflow:hidden;">
+                <img src="${safeUrl(url)}" alt="${escapeAttr(caption || 'Imagen de la nota')}" loading="lazy" onclick="window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:78vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">
                 ${caption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#C7C7CC; border-top:1px solid #2C2C2E;">${escapeAttr(caption)}</figcaption>` : ''}
             </figure>`;
         }
@@ -1352,4 +1423,99 @@ window.syncArticleCarouselCounter = () => {
         dot.style.background = i === activeIdx ? '#FFCC00' : '#48484A';
     });
 };
+
+// --- Visor Lightbox en la misma página (sin cambiar URL ni abrir otra pestaña) ---
+let __lightboxItems = [];
+let __lightboxIdx = 0;
+
+function ensureLightboxElement() {
+    let lb = document.getElementById('intlax-lightbox');
+    if (!lb) {
+        lb = document.createElement('div');
+        lb.id = 'intlax-lightbox';
+        lb.className = 'intlax-lightbox hidden';
+        lb.setAttribute('role', 'dialog');
+        lb.setAttribute('aria-modal', 'true');
+        lb.innerHTML = `
+            <button type="button" class="lightbox-close" aria-label="Cerrar visor" onclick="window.closeImageLightbox()">&times;</button>
+            <button type="button" id="lightbox-prev" class="lightbox-nav lightbox-prev hidden" aria-label="Imagen anterior" onclick="event.stopPropagation(); window.stepImageLightbox(-1)"><i class='bx bx-chevron-left'></i></button>
+            <button type="button" id="lightbox-next" class="lightbox-nav lightbox-next hidden" aria-label="Imagen siguiente" onclick="event.stopPropagation(); window.stepImageLightbox(1)"><i class='bx bx-chevron-right'></i></button>
+            <figure class="lightbox-figure" onclick="event.stopPropagation()">
+                <img id="lightbox-img" src="" alt="">
+                <figcaption id="lightbox-caption" class="lightbox-caption hidden"></figcaption>
+            </figure>
+        `;
+        lb.addEventListener('click', (e) => {
+            if (e.target === lb) window.closeImageLightbox();
+        });
+        document.body.appendChild(lb);
+    }
+    return lb;
+}
+
+function renderLightboxItem() {
+    const lb = ensureLightboxElement();
+    const item = __lightboxItems[__lightboxIdx];
+    if (!item) return;
+    const img = document.getElementById('lightbox-img');
+    const cap = document.getElementById('lightbox-caption');
+    const prev = document.getElementById('lightbox-prev');
+    const next = document.getElementById('lightbox-next');
+    img.src = item.url;
+    img.alt = item.caption || 'Imagen ampliada';
+    if (item.caption) {
+        cap.textContent = item.caption;
+        cap.classList.remove('hidden');
+    } else {
+        cap.textContent = '';
+        cap.classList.add('hidden');
+    }
+    const multi = __lightboxItems.length > 1;
+    if (prev) prev.classList.toggle('hidden', !multi);
+    if (next) next.classList.toggle('hidden', !multi);
+    lb.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+}
+
+window.openImageLightbox = (url, caption = '') => {
+    const gallery = Array.isArray(window.__currentArticleGallery) ? window.__currentArticleGallery : [];
+    const matchIdx = gallery.findIndex(it => it && (it.url === url || (window.location.origin + it.url) === url));
+    if (matchIdx >= 0) {
+        __lightboxItems = gallery;
+        __lightboxIdx = matchIdx;
+    } else {
+        __lightboxItems = [{ url, caption }];
+        __lightboxIdx = 0;
+    }
+    renderLightboxItem();
+};
+
+window.openGalleryLightbox = (idx = 0) => {
+    const gallery = Array.isArray(window.__currentArticleGallery) ? window.__currentArticleGallery : [];
+    if (!gallery.length) return;
+    __lightboxItems = gallery;
+    __lightboxIdx = Math.max(0, Math.min(idx, gallery.length - 1));
+    renderLightboxItem();
+};
+
+window.stepImageLightbox = (dir) => {
+    if (__lightboxItems.length <= 1) return;
+    __lightboxIdx = (__lightboxIdx + dir + __lightboxItems.length) % __lightboxItems.length;
+    renderLightboxItem();
+};
+
+window.closeImageLightbox = () => {
+    const lb = document.getElementById('intlax-lightbox');
+    if (lb) lb.classList.add('hidden');
+    document.body.style.overflow = '';
+    document.body.style.overflowX = 'hidden';
+};
+
+document.addEventListener('keydown', (e) => {
+    const lb = document.getElementById('intlax-lightbox');
+    if (!lb || lb.classList.contains('hidden')) return;
+    if (e.key === 'Escape') window.closeImageLightbox();
+    if (e.key === 'ArrowLeft') window.stepImageLightbox(-1);
+    if (e.key === 'ArrowRight') window.stepImageLightbox(1);
+});
 

@@ -963,10 +963,15 @@ app.get('/api/v1/feed', async (req, res) => {
         const params = dbType === 'mariadb' ? [userMunicipio] : [];
         const rows = await dbQuery.all(query, params);
         const formatted = rows.map(formatearFront);
+        const mostViewedRows = await dbQuery.all(
+            `SELECT * FROM noticias ORDER BY vistas DESC, fecha_publicacion DESC LIMIT 6`
+        );
+        const loMasVisto = (mostViewedRows || []).map(formatearFront);
         
         res.json({ 
             noticiaPrincipal: formatted[0] || null, 
-            noticiasSecundarias: formatted.slice(1)
+            noticiasSecundarias: formatted.slice(1),
+            loMasVisto
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -1042,10 +1047,8 @@ function formatEditorialHtml(text) {
             const url = photoMatch[1].trim();
             const caption = (photoMatch[2] || '').trim();
             if (!/^(\/|https?:\/\/)/i.test(url)) return '';
-            return `<figure style="margin:24px 0; background:#161618; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;">
-                <a href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer" style="display:block;">
-                    <img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(caption || 'Imagen de la nota')}" loading="lazy" style="width:100%; height:auto; max-height:420px; object-fit:cover; display:block;">
-                </a>
+            return `<figure style="margin:24px 0; background:#111113; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;">
+                <img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(caption || 'Imagen de la nota')}" loading="lazy" onclick="window.openImageLightbox && window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:78vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">
                 ${caption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(caption)}</figcaption>` : ''}
             </figure>`;
         }
@@ -1998,8 +2001,8 @@ app.get('/noticias/:slug', async (req, res) => {
         const paragraphsHtml = formatEditorialHtml(noticia.resumen || noticia.titulo || '');
 
         const ssrArticleHtml = `
-            <article class="ssr-article" style="padding:20px; max-width:800px; margin:0 auto; color:#fff;">
-                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px;">
+            <article class="ssr-article" style="padding:18px; width:100%; max-width:800px; margin:0 auto; color:#fff; box-sizing:border-box; overflow-x:clip;">
+                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px; overflow-wrap:anywhere;">
                     <a href="/" style="color:#FFCC00;">Inicio</a> ›
                     ${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO'
                         ? `<a href="/municipio/${slugifyMunicipio(noticia.municipio_tag)}" style="color:#ccc;">${escapeHtmlAttr(noticia.municipio_tag)}</a> › `
@@ -2008,24 +2011,24 @@ app.get('/noticias/:slug', async (req, res) => {
                 </nav>
                 <header>
                     <p style="color:#FFCC00; font-weight:700; font-size:12px; text-transform:uppercase;">${escapeHtmlAttr(noticia.fuente || 'Intlax')}</p>
-                    <h1 style="font-size:28px; font-weight:800; line-height:1.2; margin:8px 0 12px 0;">${escapeHtmlAttr(noticia.titulo)}</h1>
+                    <h1 style="font-size:28px; font-weight:800; line-height:1.2; margin:8px 0 12px 0; overflow-wrap:anywhere;">${escapeHtmlAttr(noticia.titulo)}</h1>
                     <div style="font-size:13px; color:#8E8E93; margin-bottom:16px;">
                         <span>Por ${escapeHtmlAttr(authorName || noticia.fuente || 'Redacción Intlax')}</span> •
                         <time datetime="${escapeHtmlAttr(publishedIso || '')}">${publishedIso ? new Date(publishedIso).toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }) : 'Hoy'}</time>
                     </div>
                 </header>
-                <figure style="margin:0 0 22px 0; background:#161618; border-radius:14px; overflow:hidden; border:1px solid #2C2C2E;">
-                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(ssrPortadaCaption || noticia.titulo)}" style="width:100%; height:auto; display:block;">
-                    ${ssrPortadaCaption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6;">${escapeHtmlAttr(ssrPortadaCaption)}</figcaption>` : ''}
+                <figure style="margin:0 0 22px 0; background:#111113; border-radius:14px; overflow:hidden; border:1px solid #2C2C2E;">
+                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(ssrPortadaCaption || noticia.titulo)}" onclick="window.openImageLightbox && window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:78vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">
+                    ${ssrPortadaCaption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(ssrPortadaCaption)}</figcaption>` : ''}
                 </figure>
-                <div class="article-body" style="font-size:17px; line-height:1.8; color:#E5E5EA;">
+                <div class="article-body" style="font-size:17px; line-height:1.8; color:#E5E5EA; overflow-wrap:anywhere;">
                     ${paragraphsHtml}
                 </div>
                 ${ssrGallery.length > 0 ? `
-                <section aria-label="Galería de fotos" style="margin-top:28px;">
+                <section aria-label="Galería de fotos" style="margin-top:28px; width:100%; max-width:100%; overflow:hidden;">
                     <h2 style="font-size:18px; font-weight:800; margin:0 0 12px 0; color:#FFCC00;">Galería de fotos (${ssrGallery.length})</h2>
-                    <div style="display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:10px;">
-                        ${ssrGallery.map((item, idx) => `<figure style="flex:0 0 88%; max-width:520px; scroll-snap-align:center; margin:0; background:#161618; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;"><img src="${escapeHtmlAttr(item.url)}" alt="${escapeHtmlAttr(item.caption || `${noticia.titulo} - Foto ${idx + 2}`)}" loading="lazy" style="width:100%; height:260px; object-fit:cover; display:block;">${item.caption ? `<figcaption style="padding:10px 14px; font-size:13px; color:#A1A1A6; line-height:1.45;">${escapeHtmlAttr(item.caption)}</figcaption>` : ''}</figure>`).join('')}
+                    <div style="display:flex; align-items:center; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:10px;">
+                        ${ssrGallery.map((item, idx) => `<figure style="flex:0 0 88%; max-width:520px; scroll-snap-align:center; margin:0; background:#111113; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;"><img src="${escapeHtmlAttr(item.url)}" alt="${escapeHtmlAttr(item.caption || `${noticia.titulo} - Foto ${idx + 2}`)}" loading="lazy" onclick="window.openImageLightbox && window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:65vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">${item.caption ? `<figcaption style="padding:10px 14px; font-size:13px; color:#A1A1A6; line-height:1.45; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(item.caption)}</figcaption>` : ''}</figure>`).join('')}
                     </div>
                 </section>` : ''}
                 ${(relacionadas && relacionadas.length > 0) ? `
