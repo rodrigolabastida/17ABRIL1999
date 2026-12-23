@@ -996,9 +996,22 @@ app.get('/api/v1/noticias/:slug', async (req, res) => {
             const seen = new Set((relacionadas || []).map(r => r.id));
             relacionadas = [...(relacionadas || []), ...(extra || []).filter(r => !seen.has(r.id))].slice(0, 4);
         }
-        res.json({ noticia: formatearFront(noticia), valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
+        const galeria = getArticleGallery(noticia.slug, noticia.imageUrl);
+        res.json({ noticia: { ...formatearFront(noticia), galeria }, valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+function getArticleGallery(slug, mainImageUrl) {
+    if (!slug) return [];
+    const safeSlug = path.basename(String(slug));
+    const galleryDir = path.join(__dirname, 'public', 'img', safeSlug);
+    if (!fs.existsSync(galleryDir)) return [];
+    return fs.readdirSync(galleryDir)
+        .filter(f => /\.(jpe?g|png|webp)$/i.test(f))
+        .map(f => `/img/${encodeURIComponent(safeSlug)}/${encodeURIComponent(f)}`)
+        .filter(u => u !== mainImageUrl && `https://intlax.com${u}` !== mainImageUrl)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
 
 app.post('/api/v1/valorar', createRateLimiter(60 * 1000, 30), async (req, res) => {
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;

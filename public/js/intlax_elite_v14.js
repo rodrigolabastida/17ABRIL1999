@@ -257,9 +257,16 @@ function renderArticleDetail(noticia, relacionadas = []) {
                     </div>
                 </div>
                 <h1 style="font-size:28px; font-weight:800; margin-bottom:18px; line-height:1.2; letter-spacing:-0.5px;">${escapeAttr(noticia.title)}</h1>
-                <div style="color:var(--text-sec); font-size:17px; margin-bottom:30px; line-height:1.7;">
+                <div style="color:var(--text-sec); font-size:17px; margin-bottom:24px; line-height:1.7;">
                     ${String(noticia.summary || '').split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p style="margin:0 0 14px 0;">${escapeAttr(p)}</p>`).join('')}
                 </div>
+                ${(Array.isArray(noticia.galeria) && noticia.galeria.length > 0) ? `
+                <section aria-label="Galería de fotos" style="margin:0 0 30px 0;">
+                    <h2 style="font-size:18px; font-weight:800; color:var(--accent); margin:0 0 12px 0; display:flex; align-items:center; gap:8px;"><i class='bx bx-images'></i> Galería de fotos (${noticia.galeria.length})</h2>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px;">
+                        ${noticia.galeria.map((url, idx) => `<a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer" style="display:block; border-radius:10px; overflow:hidden; background:#1C1C1E;"><img src="${safeUrl(url)}" alt="${escapeAttr(noticia.title)} - Foto ${idx + 2}" loading="lazy" style="width:100%; height:160px; object-fit:cover; display:block;" onerror="this.parentElement.style.display='none';"></a>`).join('')}
+                    </div>
+                </section>` : ''}
                 
                 ${(noticia.link && !String(noticia.link).includes('intlax.com')) ? `<a href="${safeUrl(noticia.link)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width:100%; display:block; text-align:center; text-decoration:none; border:none; margin-bottom:15px; padding:18px; font-size:17px; border-radius:15px; box-shadow:0 10px 30px rgba(255,204,0,0.2); color:#000; font-weight:800; box-sizing:border-box;">VER NOTA COMPLETA</a>` : ''}
                 
