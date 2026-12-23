@@ -996,21 +996,71 @@ app.get('/api/v1/noticias/:slug', async (req, res) => {
             const seen = new Set((relacionadas || []).map(r => r.id));
             relacionadas = [...(relacionadas || []), ...(extra || []).filter(r => !seen.has(r.id))].slice(0, 4);
         }
-        const galeria = getArticleGallery(noticia.slug, noticia.imageUrl);
-        res.json({ noticia: { ...formatearFront(noticia), galeria }, valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
+        const { galeria, portadaCaption } = getArticleGalleryData(noticia.slug, noticia.imageUrl);
+        res.json({ noticia: { ...formatearFront(noticia), galeria, portadaCaption }, valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-function getArticleGallery(slug, mainImageUrl) {
-    if (!slug) return [];
+function getArticleCaptions(slug) {
+    if (!slug) return {};
+    const safeSlug = path.basename(String(slug));
+    const capPath = path.join(__dirname, 'public', 'img', safeSlug, 'captions.json');
+    if (!fs.existsSync(capPath)) return {};
+    try {
+        return JSON.parse(fs.readFileSync(capPath, 'utf8'));
+    } catch (e) {
+        return {};
+    }
+}
+
+function getArticleGalleryData(slug, mainImageUrl) {
+    if (!slug) return { galeria: [], portadaCaption: '' };
     const safeSlug = path.basename(String(slug));
     const galleryDir = path.join(__dirname, 'public', 'img', safeSlug);
-    if (!fs.existsSync(galleryDir)) return [];
-    return fs.readdirSync(galleryDir)
+    const captions = getArticleCaptions(safeSlug);
+    const mainFile = path.basename(String(mainImageUrl || '').split('?')[0]);
+    const portadaCaption = captions[mainFile] || '';
+    if (!fs.existsSync(galleryDir)) return { galeria: [], portadaCaption };
+    const galeria = fs.readdirSync(galleryDir)
         .filter(f => /\.(jpe?g|png|webp)$/i.test(f))
-        .map(f => `/img/${encodeURIComponent(safeSlug)}/${encodeURIComponent(f)}`)
-        .filter(u => u !== mainImageUrl && `https://intlax.com${u}` !== mainImageUrl)
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .map(f => ({
+            url: `/img/${encodeURIComponent(safeSlug)}/${encodeURIComponent(f)}`,
+            caption: captions[f] || ''
+        }))
+        .filter(item => item.url !== mainImageUrl && `https://intlax.com${item.url}` !== mainImageUrl);
+    return { galeria, portadaCaption };
+}
+
+function formatEditorialHtml(text) {
+    const applyInline = (raw) => escapeHtmlAttr(raw).replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#FFFFFF; font-weight:800;">$1</strong>');
+    const blocks = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
+    let firstParagraphDone = false;
+    return blocks.map(block => {
+        const photoMatch = block.match(/^\[\[FOTO:([^|\]]+)(?:\|([^\]]*))?\]\]$/);
+        if (photoMatch) {
+            const url = photoMatch[1].trim();
+            const caption = (photoMatch[2] || '').trim();
+            if (!/^(\/|https?:\/\/)/i.test(url)) return '';
+            return `<figure style="margin:24px 0; background:#161618; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;">
+                <a href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer" style="display:block;">
+                    <img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(caption || 'Imagen de la nota')}" loading="lazy" style="width:100%; height:auto; max-height:420px; object-fit:cover; display:block;">
+                </a>
+                ${caption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(caption)}</figcaption>` : ''}
+            </figure>`;
+        }
+        if (block.startsWith('## ')) {
+            return `<h2 style="font-size:20px; font-weight:800; color:#FFFFFF; margin:28px 0 12px 0; padding:2px 0 2px 12px; border-left:4px solid #FFCC00; line-height:1.3;">${applyInline(block.slice(3).trim())}</h2>`;
+        }
+        if (block.startsWith('> ')) {
+            return `<blockquote style="margin:24px 0; padding:18px 20px; background:linear-gradient(135deg, #1E1C14 0%, #17171A 100%); border-left:4px solid #FFCC00; border-radius:0 14px 14px 0; color:#F5F5F7; font-size:18px; font-style:italic; line-height:1.6; font-weight:600;">${applyInline(block.slice(2).trim())}</blockquote>`;
+        }
+        if (!firstParagraphDone) {
+            firstParagraphDone = true;
+            return `<p style="margin:0 0 20px 0; padding-bottom:18px; border-bottom:1px solid #2C2C2E; font-size:18px; line-height:1.75; color:#F2F2F7;">${applyInline(block)}</p>`;
+        }
+        return `<p style="margin:0 0 18px 0; font-size:17px; line-height:1.8; color:#D1D1D6;">${applyInline(block)}</p>`;
+    }).join('');
 }
 
 app.post('/api/v1/valorar', createRateLimiter(60 * 1000, 30), async (req, res) => {
@@ -1890,7 +1940,12 @@ app.get('/noticias/:slug', async (req, res) => {
         trackPageVisit(req, { ruta: `/noticias/${noticia.slug}`, tipo: 'noticia', referencia: noticia.slug });
 
         const canonicalUrl = `${SITE_URL}/noticias/${encodeURIComponent(noticia.slug)}`;
-        const rawSummary = (noticia.resumen || noticia.titulo || '').replace(/\s+/g, ' ').trim();
+        const rawSummary = (noticia.resumen || noticia.titulo || '')
+            .replace(/\[\[FOTO:[^\]]+\]\]/g, ' ')
+            .replace(/(^|\n)\s*(##|>)\s+/g, '$1')
+            .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim();
         const seoDesc = rawSummary.length > 160 ? `${rawSummary.slice(0, 157)}...` : rawSummary;
         const ogImage = (noticia.imageUrl && noticia.imageUrl.startsWith('http'))
             ? noticia.imageUrl
@@ -1939,12 +1994,8 @@ app.get('/noticias/:slug', async (req, res) => {
             );
         }
 
-        const paragraphsHtml = String(noticia.resumen || noticia.titulo || '')
-            .split(/\n+/)
-            .map(p => p.trim())
-            .filter(Boolean)
-            .map(p => `<p>${escapeHtmlAttr(p)}</p>`)
-            .join('');
+        const { galeria: ssrGallery, portadaCaption: ssrPortadaCaption } = getArticleGalleryData(noticia.slug, noticia.imageUrl);
+        const paragraphsHtml = formatEditorialHtml(noticia.resumen || noticia.titulo || '');
 
         const ssrArticleHtml = `
             <article class="ssr-article" style="padding:20px; max-width:800px; margin:0 auto; color:#fff;">
@@ -1963,22 +2014,20 @@ app.get('/noticias/:slug', async (req, res) => {
                         <time datetime="${escapeHtmlAttr(publishedIso || '')}">${publishedIso ? new Date(publishedIso).toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }) : 'Hoy'}</time>
                     </div>
                 </header>
-                <figure style="margin:0 0 20px 0;">
-                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(noticia.titulo)}" style="width:100%; height:auto; border-radius:12px;">
+                <figure style="margin:0 0 22px 0; background:#161618; border-radius:14px; overflow:hidden; border:1px solid #2C2C2E;">
+                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(ssrPortadaCaption || noticia.titulo)}" style="width:100%; height:auto; display:block;">
+                    ${ssrPortadaCaption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6;">${escapeHtmlAttr(ssrPortadaCaption)}</figcaption>` : ''}
                 </figure>
-                <div class="article-body" style="font-size:17px; line-height:1.7; color:#E5E5EA;">
+                <div class="article-body" style="font-size:17px; line-height:1.8; color:#E5E5EA;">
                     ${paragraphsHtml}
                 </div>
-                ${(() => {
-                    const galleryDir = path.join(__dirname, 'public', 'img', noticia.slug || '');
-                    if (!noticia.slug || !fs.existsSync(galleryDir)) return '';
-                    const files = fs.readdirSync(galleryDir)
-                        .filter(f => /\.(jpe?g|png|webp)$/i.test(f) && `/img/${noticia.slug}/${f}` !== ogImage && `https://intlax.com/img/${noticia.slug}/${f}` !== ogImage)
-                        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-                    if (files.length === 0) return '';
-                    const items = files.map((f, idx) => `<figure style="margin:0;"><img src="/img/${encodeURIComponent(noticia.slug)}/${encodeURIComponent(f)}" alt="${escapeHtmlAttr(noticia.titulo)} - Foto ${idx + 2}" loading="lazy" style="width:100%; height:220px; object-fit:cover; border-radius:10px; display:block;"></figure>`).join('');
-                    return `<section aria-label="Galería de fotos" style="margin-top:28px;"><h2 style="font-size:18px; font-weight:700; margin:0 0 12px 0; color:#FFCC00;">Galería de fotos</h2><div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px;">${items}</div></section>`;
-                })()}
+                ${ssrGallery.length > 0 ? `
+                <section aria-label="Galería de fotos" style="margin-top:28px;">
+                    <h2 style="font-size:18px; font-weight:800; margin:0 0 12px 0; color:#FFCC00;">Galería de fotos (${ssrGallery.length})</h2>
+                    <div style="display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:10px;">
+                        ${ssrGallery.map((item, idx) => `<figure style="flex:0 0 88%; max-width:520px; scroll-snap-align:center; margin:0; background:#161618; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;"><img src="${escapeHtmlAttr(item.url)}" alt="${escapeHtmlAttr(item.caption || `${noticia.titulo} - Foto ${idx + 2}`)}" loading="lazy" style="width:100%; height:260px; object-fit:cover; display:block;">${item.caption ? `<figcaption style="padding:10px 14px; font-size:13px; color:#A1A1A6; line-height:1.45;">${escapeHtmlAttr(item.caption)}</figcaption>` : ''}</figure>`).join('')}
+                    </div>
+                </section>` : ''}
                 ${(relacionadas && relacionadas.length > 0) ? `
                 <section aria-label="Noticias relacionadas" style="margin-top:30px;">
                     <h2>Noticias relacionadas</h2>

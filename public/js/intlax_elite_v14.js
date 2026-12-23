@@ -239,7 +239,10 @@ function renderArticleDetail(noticia, relacionadas = []) {
                 <span style="font-weight:800; font-size:18px; margin-left:10px;">Noticia en Vivo</span>
             </nav>
             
-            <img src="${noticia.imageUrl}" alt="${escapeAttr(noticia.title)}" style="width:100%; height:320px; object-fit:cover; display:block;" onerror="this.src='/img/placeholder-noticia.jpg';">
+            <figure style="margin:0; background:#161618; border-bottom:1px solid #2C2C2E;">
+                <img src="${noticia.imageUrl}" alt="${escapeAttr(noticia.portadaCaption || noticia.title)}" style="width:100%; height:320px; object-fit:cover; display:block;" onerror="this.src='/img/placeholder-noticia.jpg';">
+                ${noticia.portadaCaption ? `<figcaption style="padding:10px 20px; font-size:13px; line-height:1.45; color:#A1A1A6;">${escapeAttr(noticia.portadaCaption)}</figcaption>` : ''}
+            </figure>
             <div style="padding:25px; color:#fff;">
                 <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px; display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
                     <a href="/" style="color:var(--accent); text-decoration:none; font-weight:600;">Inicio</a>
@@ -256,15 +259,35 @@ function renderArticleDetail(noticia, relacionadas = []) {
                         <time>${noticia.fecha_publicacion ? new Date(noticia.fecha_publicacion).toLocaleDateString('es-MX', { year: 'numeric', month: 'short', day: 'numeric' }) : (noticia.time || 'Hoy')}</time>
                     </div>
                 </div>
-                <h1 style="font-size:28px; font-weight:800; margin-bottom:18px; line-height:1.2; letter-spacing:-0.5px;">${escapeAttr(noticia.title)}</h1>
-                <div style="color:var(--text-sec); font-size:17px; margin-bottom:24px; line-height:1.7;">
-                    ${String(noticia.summary || '').split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p style="margin:0 0 14px 0;">${escapeAttr(p)}</p>`).join('')}
+                <h1 style="font-size:28px; font-weight:800; margin-bottom:20px; line-height:1.2; letter-spacing:-0.5px;">${escapeAttr(noticia.title)}</h1>
+                <div style="color:var(--text-sec); font-size:17px; margin-bottom:26px; line-height:1.8;">
+                    ${formatEditorialHtml(noticia.summary || '')}
                 </div>
                 ${(Array.isArray(noticia.galeria) && noticia.galeria.length > 0) ? `
-                <section aria-label="Galería de fotos" style="margin:0 0 30px 0;">
-                    <h2 style="font-size:18px; font-weight:800; color:var(--accent); margin:0 0 12px 0; display:flex; align-items:center; gap:8px;"><i class='bx bx-images'></i> Galería de fotos (${noticia.galeria.length})</h2>
-                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px;">
-                        ${noticia.galeria.map((url, idx) => `<a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer" style="display:block; border-radius:10px; overflow:hidden; background:#1C1C1E;"><img src="${safeUrl(url)}" alt="${escapeAttr(noticia.title)} - Foto ${idx + 2}" loading="lazy" style="width:100%; height:160px; object-fit:cover; display:block;" onerror="this.parentElement.style.display='none';"></a>`).join('')}
+                <section aria-label="Galería de fotos" style="margin:0 0 32px 0;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+                        <h2 style="font-size:18px; font-weight:800; color:var(--accent); margin:0; display:flex; align-items:center; gap:8px;"><i class='bx bx-images'></i> Galería del evento</h2>
+                        <span id="carousel-counter" style="font-size:12px; font-weight:700; color:#FFCC00; background:rgba(255,204,0,0.12); border:1px solid rgba(255,204,0,0.35); padding:4px 10px; border-radius:999px;">1 / ${noticia.galeria.length}</span>
+                    </div>
+                    <div style="position:relative;">
+                        <button type="button" aria-label="Foto anterior" onclick="window.moveArticleCarousel(-1)" style="position:absolute; left:10px; top:120px; z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid rgba(255,204,0,0.5); background:rgba(12,12,14,0.82); color:#FFCC00; font-size:22px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(6px);"><i class='bx bx-chevron-left'></i></button>
+                        <button type="button" aria-label="Foto siguiente" onclick="window.moveArticleCarousel(1)" style="position:absolute; right:10px; top:120px; z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid rgba(255,204,0,0.5); background:rgba(12,12,14,0.82); color:#FFCC00; font-size:22px; display:flex; align-items:center; justify-content:center; cursor:pointer; backdrop-filter:blur(6px);"><i class='bx bx-chevron-right'></i></button>
+                        <div id="article-carousel-track" onscroll="window.syncArticleCarouselCounter()" style="display:flex; gap:14px; overflow-x:auto; scroll-snap-type:x mandatory; scroll-behavior:smooth; padding-bottom:8px; -webkit-overflow-scrolling:touch; scrollbar-width:none;">
+                            ${noticia.galeria.map((item, idx) => {
+                                const url = typeof item === 'string' ? item : item.url;
+                                const caption = typeof item === 'string' ? '' : (item.caption || '');
+                                return `<figure data-slide-idx="${idx}" style="flex:0 0 92%; max-width:560px; scroll-snap-align:center; margin:0; background:linear-gradient(180deg, #1E1C14 0%, #161618 100%); border:1px solid rgba(255,204,0,0.28); border-radius:16px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.35);">
+                                    <a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer" style="display:block; position:relative;">
+                                        <img src="${safeUrl(url)}" alt="${escapeAttr(caption || `${noticia.title} - Foto ${idx + 2}`)}" loading="lazy" style="width:100%; height:260px; object-fit:cover; display:block;" onerror="this.closest('figure').style.display='none';">
+                                        <span style="position:absolute; top:10px; right:10px; background:rgba(0,0,0,0.65); color:#fff; font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px;"><i class='bx bx-expand'></i> Ver</span>
+                                    </a>
+                                    ${caption ? `<figcaption style="padding:12px 14px; font-size:13px; line-height:1.45; color:#E5E5EA; border-top:1px solid rgba(255,204,0,0.18);">${escapeAttr(caption)}</figcaption>` : ''}
+                                </figure>`;
+                            }).join('')}
+                        </div>
+                        <div style="display:flex; justify-content:center; gap:6px; margin-top:8px;">
+                            ${noticia.galeria.map((_, idx) => `<button type="button" aria-label="Ir a foto ${idx + 1}" class="carousel-dot" data-dot-idx="${idx}" onclick="window.goToArticleSlide(${idx})" style="width:${idx === 0 ? '20px' : '8px'}; height:8px; border-radius:999px; border:none; background:${idx === 0 ? '#FFCC00' : '#48484A'}; padding:0; cursor:pointer; transition:all 0.2s;"></button>`).join('')}
+                        </div>
                     </div>
                 </section>` : ''}
                 
@@ -1261,3 +1284,72 @@ window.closeGeoOverlay = () => {
     // Restaurar Barras UI
     document.querySelectorAll('.top-bar, .bottom-nav').forEach(el => el.style.transform = '');
 };
+
+function formatEditorialHtml(text) {
+    const applyInline = (raw) => escapeAttr(raw).replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#FFFFFF; font-weight:800;">$1</strong>');
+    const blocks = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
+    let firstParagraphDone = false;
+    return blocks.map(block => {
+        const photoMatch = block.match(/^\[\[FOTO:([^|\]]+)(?:\|([^\]]*))?\]\]$/);
+        if (photoMatch) {
+            const url = photoMatch[1].trim();
+            const caption = (photoMatch[2] || '').trim();
+            if (!/^(\/|https?:\/\/)/i.test(url)) return '';
+            return `<figure style="margin:24px 0; background:#161618; border:1px solid rgba(255,204,0,0.22); border-radius:14px; overflow:hidden;">
+                <a href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer" style="display:block;">
+                    <img src="${safeUrl(url)}" alt="${escapeAttr(caption || 'Imagen de la nota')}" loading="lazy" style="width:100%; height:auto; max-height:420px; object-fit:cover; display:block;">
+                </a>
+                ${caption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#C7C7CC; border-top:1px solid #2C2C2E;">${escapeAttr(caption)}</figcaption>` : ''}
+            </figure>`;
+        }
+        if (block.startsWith('## ')) {
+            return `<h2 style="font-size:20px; font-weight:800; color:#FFFFFF; margin:28px 0 12px 0; padding:2px 0 2px 12px; border-left:4px solid #FFCC00; line-height:1.3;">${applyInline(block.slice(3).trim())}</h2>`;
+        }
+        if (block.startsWith('> ')) {
+            return `<blockquote style="margin:24px 0; padding:18px 20px; background:linear-gradient(135deg, #242012 0%, #17171A 100%); border-left:4px solid #FFCC00; border-radius:0 14px 14px 0; color:#F5F5F7; font-size:18px; font-style:italic; line-height:1.6; font-weight:600;">${applyInline(block.slice(2).trim())}</blockquote>`;
+        }
+        if (!firstParagraphDone) {
+            firstParagraphDone = true;
+            return `<p style="margin:0 0 20px 0; padding-bottom:18px; border-bottom:1px solid #2C2C2E; font-size:18px; line-height:1.75; color:#F2F2F7;">${applyInline(block)}</p>`;
+        }
+        return `<p style="margin:0 0 18px 0; font-size:17px; line-height:1.8; color:#D1D1D6;">${applyInline(block)}</p>`;
+    }).join('');
+}
+
+window.moveArticleCarousel = (dir) => {
+    const track = document.getElementById('article-carousel-track');
+    if (!track) return;
+    const slides = track.querySelectorAll('figure');
+    if (!slides.length) return;
+    const step = slides[0].getBoundingClientRect().width + 14;
+    track.scrollBy({ left: dir * step, behavior: 'smooth' });
+};
+
+window.goToArticleSlide = (idx) => {
+    const track = document.getElementById('article-carousel-track');
+    if (!track) return;
+    const slide = track.querySelector(`figure[data-slide-idx="${idx}"]`);
+    if (slide) slide.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+};
+
+window.syncArticleCarouselCounter = () => {
+    const track = document.getElementById('article-carousel-track');
+    const counter = document.getElementById('carousel-counter');
+    if (!track || !counter) return;
+    const slides = Array.from(track.querySelectorAll('figure'));
+    if (!slides.length) return;
+    const center = track.scrollLeft + track.clientWidth / 2;
+    let activeIdx = 0;
+    let minDist = Infinity;
+    slides.forEach((s, i) => {
+        const sCenter = s.offsetLeft + s.offsetWidth / 2;
+        const d = Math.abs(sCenter - center);
+        if (d < minDist) { minDist = d; activeIdx = i; }
+    });
+    counter.textContent = `${activeIdx + 1} / ${slides.length}`;
+    document.querySelectorAll('.carousel-dot').forEach((dot, i) => {
+        dot.style.width = i === activeIdx ? '20px' : '8px';
+        dot.style.background = i === activeIdx ? '#FFCC00' : '#48484A';
+    });
+};
+
