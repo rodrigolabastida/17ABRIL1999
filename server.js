@@ -30,6 +30,7 @@ const MUNICIPIO_COORDS = {
     "Totolac": { lat: 19.320, lng: -98.250 },
     "Papalotla": { lat: 19.160, lng: -98.200 },
     "Yauhquemehcan": { lat: 19.370, lng: -98.150 },
+    "Benito Juárez": { lat: 19.590, lng: -98.427 },
     "OTRO": { lat: 19.313, lng: -98.238 }
 };
 
@@ -959,7 +960,8 @@ app.get('/api/v1/feed', async (req, res) => {
             query = `SELECT *, (imageUrl NOT LIKE '%placeholder%') as has_img FROM noticias ORDER BY has_img DESC, fecha_captura DESC LIMIT 100`;
         }
         
-        const rows = await dbQuery.all(query, [userMunicipio]);
+        const params = dbType === 'mariadb' ? [userMunicipio] : [];
+        const rows = await dbQuery.all(query, params);
         const formatted = rows.map(formatearFront);
         
         res.json({ 
@@ -1954,6 +1956,16 @@ app.get('/noticias/:slug', async (req, res) => {
                 <div class="article-body" style="font-size:17px; line-height:1.7; color:#E5E5EA;">
                     ${paragraphsHtml}
                 </div>
+                ${(() => {
+                    const galleryDir = path.join(__dirname, 'public', 'img', noticia.slug || '');
+                    if (!noticia.slug || !fs.existsSync(galleryDir)) return '';
+                    const files = fs.readdirSync(galleryDir)
+                        .filter(f => /\.(jpe?g|png|webp)$/i.test(f) && `/img/${noticia.slug}/${f}` !== ogImage && `https://intlax.com/img/${noticia.slug}/${f}` !== ogImage)
+                        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+                    if (files.length === 0) return '';
+                    const items = files.map((f, idx) => `<figure style="margin:0;"><img src="/img/${encodeURIComponent(noticia.slug)}/${encodeURIComponent(f)}" alt="${escapeHtmlAttr(noticia.titulo)} - Foto ${idx + 2}" loading="lazy" style="width:100%; height:220px; object-fit:cover; border-radius:10px; display:block;"></figure>`).join('');
+                    return `<section aria-label="Galería de fotos" style="margin-top:28px;"><h2 style="font-size:18px; font-weight:700; margin:0 0 12px 0; color:#FFCC00;">Galería de fotos</h2><div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px;">${items}</div></section>`;
+                })()}
                 ${(relacionadas && relacionadas.length > 0) ? `
                 <section aria-label="Noticias relacionadas" style="margin-top:30px;">
                     <h2>Noticias relacionadas</h2>
