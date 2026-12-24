@@ -387,21 +387,41 @@ async function initDB() {
     } catch (dbErr) {
         console.error('⚠️ ALERTA: MariaDB no disponible. Activando Respaldo SQLite.');
         dbType = 'sqlite';
-        sqliteDB = new sqlite3.Database(path.join(__dirname, 'intlax.db'), (err) => {
+        const bundledDbPath = path.join(__dirname, 'intlax.db');
+        let activeDbPath = process.env.DB_PATH || bundledDbPath;
+        if (!process.env.DB_PATH && __dirname.includes(`${path.sep}hbuilds${path.sep}`)) {
+            const domainRoot = __dirname.split(`${path.sep}hbuilds${path.sep}`)[0];
+            const sharedDir = path.join(domainRoot, 'shared');
+            try {
+                fs.mkdirSync(sharedDir, { recursive: true });
+                activeDbPath = path.join(sharedDir, 'intlax.db');
+                if (!fs.existsSync(activeDbPath) && fs.existsSync(bundledDbPath)) {
+                    fs.copyFileSync(bundledDbPath, activeDbPath);
+                    console.log(`📦 BD inicial copiada a ruta persistente: ${activeDbPath}`);
+                }
+            } catch (fsErr) {
+                console.warn('⚠️ No se pudo usar ruta compartida, usando BD local:', fsErr.message);
+                activeDbPath = bundledDbPath;
+            }
+        }
+        console.log(`🗄️ SQLite activo en: ${activeDbPath}`);
+
+        sqliteDB = new sqlite3.Database(activeDbPath, (err) => {
             if (err) console.error('❌ Error fatal: Tampoco se pudo cargar SQLite:', err.message);
-            else console.log('✅ Base de datos SQLite v6.3.0 y conectada.');
+            else console.log('✅ Base de datos SQLite persistente conectada.');
         });
         
-        // Sincronización básica de esquema SQLite (por si acaso)
+        // Sincronización básica de esquema SQLite
         const sqliteSchema = `
             CREATE TABLE IF NOT EXISTS noticias (
                 id TEXT PRIMARY KEY, titulo TEXT, resumen TEXT, imageUrl TEXT, 
                 linkOriginal TEXT UNIQUE, fuente TEXT, fecha_publicacion TEXT, 
-                puntuacion INTEGER, vistas INTEGER DEFAULT 0, municipio TEXT, 
+                puntuacion REAL DEFAULT 0, vistas INTEGER DEFAULT 0, municipio TEXT, 
                 lat REAL, lng REAL, fecha_captura TEXT, slug TEXT, 
                 etiqueta_foro TEXT, autor TEXT, categoria_impacto TEXT DEFAULT 'GENERAL', 
                 municipio_tag TEXT DEFAULT 'OTRO', multiplicador_categoria REAL DEFAULT 1.0, 
-                votos_positivos_count INTEGER DEFAULT 0
+                votos_positivos_count INTEGER DEFAULT 0,
+                votos_totales_count INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS visitas_paginas (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -462,7 +482,41 @@ async function initDB() {
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             );
         `;
-        sqliteDB.exec(sqliteSchema);
+        sqliteDB.exec(sqliteSchema, () => {
+            // Migración segura para bases existentes sin la columna votos_totales_count
+            sqliteDB.run(`ALTER TABLE noticias ADD COLUMN votos_totales_count INTEGER DEFAULT 0`, () => {
+                // Limpiar puntuaciones legadas fuera de rango (0–5) cuando no hay votos
+                sqliteDB.run(`UPDATE noticias SET puntuacion = 0 WHERE COALESCE(votos_totales_count, 0) = 0 AND puntuacion > 5`);
+                // Sincronizar SOLO notas nuevas desde la BD empaquetada sin sobrescribir vistas ni valoraciones
+                if (activeDbPath !== bundledDbPath && fs.existsSync(bundledDbPath)) {
+                    const seedDB = new sqlite3.Database(bundledDbPath, sqlite3.OPEN_READONLY, (seedErr) => {
+                        if (seedErr) return;
+                        seedDB.all('SELECT * FROM noticias', [], (err, rows) => {
+                            if (!err && Array.isArray(rows) && rows.length > 0) {
+                                const stmt = sqliteDB.prepare(`
+                                    INSERT OR IGNORE INTO noticias (
+                                        id, titulo, resumen, imageUrl, linkOriginal, fuente,
+                                        fecha_publicacion, puntuacion, vistas, municipio, lat, lng,
+                                        fecha_captura, slug, etiqueta_foro, autor, categoria_impacto,
+                                        municipio_tag, multiplicador_categoria, votos_positivos_count, votos_totales_count
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                `);
+                                rows.forEach(r => {
+                                    stmt.run([
+                                        r.id, r.titulo, r.resumen, r.imageUrl, r.linkOriginal, r.fuente,
+                                        r.fecha_publicacion, 0, 0, r.municipio, r.lat, r.lng,
+                                        r.fecha_captura, r.slug, r.etiqueta_foro, r.autor, r.categoria_impacto,
+                                        r.municipio_tag, r.multiplicador_categoria, 0, 0
+                                    ]);
+                                });
+                                stmt.finalize();
+                            }
+                            seedDB.close();
+                        });
+                    });
+                }
+            });
+        });
     }
 }
 
@@ -812,8 +866,8 @@ function formatearFront(row) {
         imageUrl: (row.imageUrl && row.imageUrl !== '' && row.imageUrl !== 'null') ? row.imageUrl : '/img/placeholder-noticia.jpg',
         link: row.linkOriginal,
         slug: row.slug,
-        puntuacion: row.puntuacion || 3,
-        votos_totales: row.votos_totales_count || 0,
+        puntuacion: (Number(row.votos_totales_count) > 0 && Number(row.puntuacion) >= 1 && Number(row.puntuacion) <= 5) ? Number(row.puntuacion) : 0,
+        votos_totales: Number(row.votos_totales_count) || 0,
         time: row.fecha_publicacion ? new Date(row.fecha_publicacion).toLocaleDateString() : 'Hoy',
         image: (row.imageUrl && row.imageUrl !== '' && row.imageUrl !== 'null') ? row.imageUrl : '/img/placeholder-noticia.jpg'
     };
@@ -1067,31 +1121,58 @@ function formatEditorialHtml(text) {
 }
 
 app.post('/api/v1/valorar', createRateLimiter(60 * 1000, 30), async (req, res) => {
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+    const ip = String(rawIp).split(',')[0].trim();
     const { noticia_id } = req.body || {};
     const puntosNum = Number(req.body && req.body.puntos);
     if (!noticia_id || !Number.isInteger(puntosNum) || puntosNum < 1 || puntosNum > 5) {
         return res.status(400).json({ error: 'Parámetros inválidos (puntos debe ser 1 a 5).' });
     }
     try {
-        // Registrar voto
-        await dbQuery.execute('INSERT INTO valoraciones (noticia_id, user_id, puntos, ip_address) VALUES (?, ?, ?, ?)', [noticia_id, req.user ? req.user.id : null, puntosNum, ip]);
-        
-        // Si el voto es positivo (4 o 5), incrementamos el contador rápido de la noticia
-        if (puntosNum >= 4) {
-            await dbQuery.execute('UPDATE noticias SET votos_positivos_count = votos_positivos_count + 1 WHERE id = ?', [noticia_id]);
+        const userId = req.user ? req.user.id : null;
+        let existing = null;
+        if (userId) {
+            existing = await dbQuery.get(
+                'SELECT id FROM valoraciones WHERE noticia_id = ? AND user_id = ? LIMIT 1',
+                [noticia_id, userId]
+            );
+        } else if (ip) {
+            existing = await dbQuery.get(
+                'SELECT id FROM valoraciones WHERE noticia_id = ? AND user_id IS NULL AND ip_address = ? LIMIT 1',
+                [noticia_id, ip]
+            );
         }
 
-        // Obtener estadísticas actualizadas
-        const stats = await dbQuery.get('SELECT AVG(puntos) as promedio, COUNT(*) as total FROM valoraciones WHERE noticia_id = ?', [noticia_id]);
+        let actualizado = false;
+        if (existing) {
+            await dbQuery.execute('UPDATE valoraciones SET puntos = ? WHERE id = ?', [puntosNum, existing.id]);
+            actualizado = true;
+        } else {
+            await dbQuery.execute(
+                'INSERT INTO valoraciones (noticia_id, user_id, puntos, ip_address) VALUES (?, ?, ?, ?)',
+                [noticia_id, userId, puntosNum, ip]
+            );
+        }
+
+        // Recalcular promedio real, total de votos y votos positivos desde la tabla valoraciones
+        const stats = await dbQuery.get(
+            'SELECT AVG(puntos) as promedio, COUNT(*) as total, SUM(CASE WHEN puntos >= 4 THEN 1 ELSE 0 END) as positivos FROM valoraciones WHERE noticia_id = ?',
+            [noticia_id]
+        );
+        const total = Number(stats && stats.total) || 0;
+        const positivos = Number(stats && stats.positivos) || 0;
+        const promedio = total > 0 ? Math.round((Number(stats.promedio) || 0) * 10) / 10 : 0;
         
-        // Actualizar el promedio y total en la tabla noticias para caché/feed rápido
-        await dbQuery.execute('UPDATE noticias SET puntuacion = ?, votos_totales_count = ? WHERE id = ?', [Math.round(stats.promedio || 3), stats.total || 0, noticia_id]);
+        await dbQuery.execute(
+            'UPDATE noticias SET puntuacion = ?, votos_totales_count = ?, votos_positivos_count = ? WHERE id = ?',
+            [promedio, total, positivos, noticia_id]
+        );
 
         res.json({ 
             ok: true, 
-            promedio: stats.promedio || 0, 
-            total: stats.total || 0 
+            promedio, 
+            total,
+            actualizado
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });

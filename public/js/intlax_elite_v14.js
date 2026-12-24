@@ -318,7 +318,7 @@ function renderArticleDetail(noticia, relacionadas = []) {
                     <h3 style="font-size:19px; font-weight:800; margin-bottom:10px; display:flex; align-items:center; gap:10px;"><i class='bx bxs-check-shield' style="color:var(--accent); font-size:24px;"></i> Confiabilidad Ciudadana</h3>
                     <p style="font-size:13px; color:var(--text-sec); margin-bottom:15px;">Pulsa una barra para calificar la nota:</p>
                     <div class="battery-container">
-                        <div class="battery-bar" id="battery-rating" data-value="${Math.round(noticia.puntuacion || 3)}">
+                        <div class="battery-bar" id="battery-rating" data-value="${(noticia.votos_totales > 0 && noticia.puntuacion > 0) ? Math.round(noticia.puntuacion) : 0}">
                             <div class="battery-segment" onclick="votarApp('${noticia.id}', 1)"></div>
                             <div class="battery-segment" onclick="votarApp('${noticia.id}', 2)"></div>
                             <div class="battery-segment" onclick="votarApp('${noticia.id}', 3)"></div>
@@ -329,7 +329,7 @@ function renderArticleDetail(noticia, relacionadas = []) {
                             <span>Poca Confianza</span>
                             <span>Alta Confianza</span>
                         </div>
-                        <span class="battery-value-text" id="battery-status">${noticia.puntuacion || 3} de 5 Estrellas</span>
+                        <span class="battery-value-text" id="battery-status">${(noticia.votos_totales > 0 && noticia.puntuacion > 0) ? `${Number(noticia.puntuacion).toFixed(1)} de 5 Estrellas (${noticia.votos_totales} ${noticia.votos_totales === 1 ? 'voto' : 'votos'})` : 'Sin calificar aún — ¡sé el primero en votar!'}</span>
                     </div>
                 </div>
 
@@ -380,11 +380,13 @@ async function votarApp(noticiaId, puntos) {
         });
         const data = await r.json();
         if(r.ok){
-            document.getElementById('battery-rating').setAttribute('data-value', Math.round(data.promedio));
-            document.getElementById('battery-status').innerText = `${parseFloat(data.promedio).toFixed(1)} de 5 Estrellas (${data.total} votos)`;
-            alert('¡Gracias por tu voto ciudadano!');
+            const avg = parseFloat(data.promedio || 0);
+            const total = Number(data.total || 0);
+            document.getElementById('battery-rating').setAttribute('data-value', Math.round(avg));
+            document.getElementById('battery-status').innerText = `${avg.toFixed(1)} de 5 Estrellas (${total} ${total === 1 ? 'voto' : 'votos'})`;
+            alert(data.actualizado ? '¡Tu calificación fue actualizada!' : '¡Gracias por tu voto ciudadano!');
         } else {
-            alert(data.error);
+            alert(data.error || 'No se pudo registrar tu voto.');
         }
     } catch (e) { console.error('Error al votar:', e); }
 }
@@ -587,7 +589,7 @@ function renderHeroCarousel(noticias) {
                             <div class="hero-meta">
                                 <span class="tag">${escapeAttr(noticia.municipio_tag && noticia.municipio_tag !== 'OTRO' ? `${noticia.source || 'Intlax'} · ${noticia.municipio_tag}` : (noticia.source || 'Intlax'))}</span>
                                 <span style="background:rgba(255,204,0,0.16); color:var(--accent); padding:2px 8px; border-radius:10px; font-size:10px; font-weight:800; display:flex; align-items:center; gap:3px;">
-                                    <i class='bx bxs-star'></i> ${noticia.puntuacion || 3}
+                                    <i class='bx bxs-star'></i> ${(noticia.votos_totales > 0 && noticia.puntuacion > 0) ? Number(noticia.puntuacion).toFixed(1) : '—'}
                                 </span>
                             </div>
                             <h2 class="hero-title">${safeTitle}</h2>
@@ -633,7 +635,7 @@ function renderFeed(noticias) {
                         ${excerpt ? `<p class="news-excerpt">${escapeAttr(excerpt)}…</p>` : ''}
                         <div class="news-bottom">
                             <div class="news-meta" style="display:flex; align-items:center; gap:10px;">
-                                <span style="display:flex; align-items:center; gap:3px; color:var(--accent); font-weight:800;"><i class='bx bxs-star'></i> ${noticia.puntuacion || 3}</span>
+                                <span style="display:flex; align-items:center; gap:3px; color:var(--accent); font-weight:800;"><i class='bx bxs-star'></i> ${(noticia.votos_totales > 0 && noticia.puntuacion > 0) ? Number(noticia.puntuacion).toFixed(1) : '—'}</span>
                                 <span>${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO' ? escapeAttr(noticia.municipio_tag) : `${noticia.views || 0} lecturas`}</span>
                             </div>
                             <div class="news-actions">
