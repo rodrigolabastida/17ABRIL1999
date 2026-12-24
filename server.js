@@ -31,6 +31,7 @@ const MUNICIPIO_COORDS = {
     "Papalotla": { lat: 19.160, lng: -98.200 },
     "Yauhquemehcan": { lat: 19.370, lng: -98.150 },
     "Benito Juárez": { lat: 19.590, lng: -98.427 },
+    "Sanctórum": { lat: 19.495, lng: -98.472 },
     "OTRO": { lat: 19.313, lng: -98.238 }
 };
 
