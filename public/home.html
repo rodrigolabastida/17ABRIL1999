@@ -68,7 +68,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=6.0" rel="stylesheet">
+    <link href="/css/style.css?v=6.9.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -143,9 +143,24 @@
                 </button>
             </div>
 
-            <div id="feed-container" class="feed-list">
-                <!-- Inyectado dinámicamente por JS -->
-            </div>
+            <section id="latest-section" class="home-section" aria-label="Últimas noticias">
+                <div class="home-section-header">
+                    <h2 class="home-section-title"><i class='bx bx-time-five'></i> Últimas noticias</h2>
+                    <span class="home-section-badge">Hoy</span>
+                </div>
+                <div id="feed-container" class="feed-list">
+                    <!-- Inyectado dinámicamente por JS -->
+                </div>
+            </section>
+
+            <section id="most-viewed-section" class="home-section" aria-label="Lo más visto">
+                <div class="home-section-header">
+                    <h2 class="home-section-title"><i class='bx bx-trending-up'></i> Lo más visto</h2>
+                </div>
+                <div id="most-viewed-container" class="most-viewed-list">
+                    <!-- Inyectado dinámicamente por JS -->
+                </div>
+            </section>
 
             <footer style="padding: 24px 20px 95px 20px; border-top: 1px solid #1E1E22; margin-top: 24px; text-align: center; font-size: 12px; color: #8E8E93;">
                 <nav aria-label="Categorías de noticias" style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-bottom:16px;">
@@ -412,6 +427,17 @@
         <div class="geo-particles" id="geo-particles"></div>
     </div>
 
-    <script src="/js/intlax_elite_v14.js?v=6.5.1"></script>
+    <!-- Lightbox / Visor de imágenes en la misma página -->
+    <div id="intlax-lightbox" class="intlax-lightbox hidden" role="dialog" aria-modal="true" aria-label="Visor de imagen" onclick="if(event.target === this) window.closeImageLightbox()">
+        <button type="button" class="lightbox-close" aria-label="Cerrar visor" onclick="window.closeImageLightbox()">&times;</button>
+        <button type="button" id="lightbox-prev" class="lightbox-nav lightbox-prev hidden" aria-label="Imagen anterior" onclick="event.stopPropagation(); window.stepImageLightbox(-1)"><i class='bx bx-chevron-left'></i></button>
+        <button type="button" id="lightbox-next" class="lightbox-nav lightbox-next hidden" aria-label="Imagen siguiente" onclick="event.stopPropagation(); window.stepImageLightbox(1)"><i class='bx bx-chevron-right'></i></button>
+        <figure class="lightbox-figure" onclick="event.stopPropagation()">
+            <img id="lightbox-img" src="" alt="">
+            <figcaption id="lightbox-caption" class="lightbox-caption hidden"></figcaption>
+        </figure>
+    </div>
+
+    <script src="/js/intlax_elite_v14.js?v=6.9.0"></script>
 </body>
 </html>

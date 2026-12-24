@@ -30,6 +30,8 @@ const MUNICIPIO_COORDS = {
     "Totolac": { lat: 19.320, lng: -98.250 },
     "Papalotla": { lat: 19.160, lng: -98.200 },
     "Yauhquemehcan": { lat: 19.370, lng: -98.150 },
+    "Benito Juárez": { lat: 19.590, lng: -98.427 },
+    "Sanctórum": { lat: 19.495, lng: -98.472 },
     "OTRO": { lat: 19.313, lng: -98.238 }
 };
 
@@ -386,21 +388,41 @@ async function initDB() {
     } catch (dbErr) {
         console.error('⚠️ ALERTA: MariaDB no disponible. Activando Respaldo SQLite.');
         dbType = 'sqlite';
-        sqliteDB = new sqlite3.Database(path.join(__dirname, 'intlax.db'), (err) => {
+        const bundledDbPath = path.join(__dirname, 'intlax.db');
+        let activeDbPath = process.env.DB_PATH || bundledDbPath;
+        if (!process.env.DB_PATH && __dirname.includes(`${path.sep}hbuilds${path.sep}`)) {
+            const domainRoot = __dirname.split(`${path.sep}hbuilds${path.sep}`)[0];
+            const sharedDir = path.join(domainRoot, 'shared');
+            try {
+                fs.mkdirSync(sharedDir, { recursive: true });
+                activeDbPath = path.join(sharedDir, 'intlax.db');
+                if (!fs.existsSync(activeDbPath) && fs.existsSync(bundledDbPath)) {
+                    fs.copyFileSync(bundledDbPath, activeDbPath);
+                    console.log(`📦 BD inicial copiada a ruta persistente: ${activeDbPath}`);
+                }
+            } catch (fsErr) {
+                console.warn('⚠️ No se pudo usar ruta compartida, usando BD local:', fsErr.message);
+                activeDbPath = bundledDbPath;
+            }
+        }
+        console.log(`🗄️ SQLite activo en: ${activeDbPath}`);
+
+        sqliteDB = new sqlite3.Database(activeDbPath, (err) => {
             if (err) console.error('❌ Error fatal: Tampoco se pudo cargar SQLite:', err.message);
-            else console.log('✅ Base de datos SQLite v6.3.0 y conectada.');
+            else console.log('✅ Base de datos SQLite persistente conectada.');
         });
         
-        // Sincronización básica de esquema SQLite (por si acaso)
+        // Sincronización básica de esquema SQLite
         const sqliteSchema = `
             CREATE TABLE IF NOT EXISTS noticias (
                 id TEXT PRIMARY KEY, titulo TEXT, resumen TEXT, imageUrl TEXT, 
                 linkOriginal TEXT UNIQUE, fuente TEXT, fecha_publicacion TEXT, 
-                puntuacion INTEGER, vistas INTEGER DEFAULT 0, municipio TEXT, 
+                puntuacion REAL DEFAULT 0, vistas INTEGER DEFAULT 0, municipio TEXT, 
                 lat REAL, lng REAL, fecha_captura TEXT, slug TEXT, 
                 etiqueta_foro TEXT, autor TEXT, categoria_impacto TEXT DEFAULT 'GENERAL', 
                 municipio_tag TEXT DEFAULT 'OTRO', multiplicador_categoria REAL DEFAULT 1.0, 
-                votos_positivos_count INTEGER DEFAULT 0
+                votos_positivos_count INTEGER DEFAULT 0,
+                votos_totales_count INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS visitas_paginas (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -461,7 +483,41 @@ async function initDB() {
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             );
         `;
-        sqliteDB.exec(sqliteSchema);
+        sqliteDB.exec(sqliteSchema, () => {
+            // Migración segura para bases existentes sin la columna votos_totales_count
+            sqliteDB.run(`ALTER TABLE noticias ADD COLUMN votos_totales_count INTEGER DEFAULT 0`, () => {
+                // Limpiar puntuaciones legadas fuera de rango (0–5) cuando no hay votos
+                sqliteDB.run(`UPDATE noticias SET puntuacion = 0 WHERE COALESCE(votos_totales_count, 0) = 0 AND puntuacion > 5`);
+                // Sincronizar SOLO notas nuevas desde la BD empaquetada sin sobrescribir vistas ni valoraciones
+                if (activeDbPath !== bundledDbPath && fs.existsSync(bundledDbPath)) {
+                    const seedDB = new sqlite3.Database(bundledDbPath, sqlite3.OPEN_READONLY, (seedErr) => {
+                        if (seedErr) return;
+                        seedDB.all('SELECT * FROM noticias', [], (err, rows) => {
+                            if (!err && Array.isArray(rows) && rows.length > 0) {
+                                const stmt = sqliteDB.prepare(`
+                                    INSERT OR IGNORE INTO noticias (
+                                        id, titulo, resumen, imageUrl, linkOriginal, fuente,
+                                        fecha_publicacion, puntuacion, vistas, municipio, lat, lng,
+                                        fecha_captura, slug, etiqueta_foro, autor, categoria_impacto,
+                                        municipio_tag, multiplicador_categoria, votos_positivos_count, votos_totales_count
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                `);
+                                rows.forEach(r => {
+                                    stmt.run([
+                                        r.id, r.titulo, r.resumen, r.imageUrl, r.linkOriginal, r.fuente,
+                                        r.fecha_publicacion, 0, 0, r.municipio, r.lat, r.lng,
+                                        r.fecha_captura, r.slug, r.etiqueta_foro, r.autor, r.categoria_impacto,
+                                        r.municipio_tag, r.multiplicador_categoria, 0, 0
+                                    ]);
+                                });
+                                stmt.finalize();
+                            }
+                            seedDB.close();
+                        });
+                    });
+                }
+            });
+        });
     }
 }
 
@@ -811,8 +867,8 @@ function formatearFront(row) {
         imageUrl: (row.imageUrl && row.imageUrl !== '' && row.imageUrl !== 'null') ? row.imageUrl : '/img/placeholder-noticia.jpg',
         link: row.linkOriginal,
         slug: row.slug,
-        puntuacion: row.puntuacion || 3,
-        votos_totales: row.votos_totales_count || 0,
+        puntuacion: (Number(row.votos_totales_count) > 0 && Number(row.puntuacion) >= 1 && Number(row.puntuacion) <= 5) ? Number(row.puntuacion) : 0,
+        votos_totales: Number(row.votos_totales_count) || 0,
         time: row.fecha_publicacion ? new Date(row.fecha_publicacion).toLocaleDateString() : 'Hoy',
         image: (row.imageUrl && row.imageUrl !== '' && row.imageUrl !== 'null') ? row.imageUrl : '/img/placeholder-noticia.jpg'
     };
@@ -959,12 +1015,18 @@ app.get('/api/v1/feed', async (req, res) => {
             query = `SELECT *, (imageUrl NOT LIKE '%placeholder%') as has_img FROM noticias ORDER BY has_img DESC, fecha_captura DESC LIMIT 100`;
         }
         
-        const rows = await dbQuery.all(query, [userMunicipio]);
+        const params = dbType === 'mariadb' ? [userMunicipio] : [];
+        const rows = await dbQuery.all(query, params);
         const formatted = rows.map(formatearFront);
+        const mostViewedRows = await dbQuery.all(
+            `SELECT * FROM noticias ORDER BY vistas DESC, fecha_publicacion DESC LIMIT 6`
+        );
+        const loMasVisto = (mostViewedRows || []).map(formatearFront);
         
         res.json({ 
             noticiaPrincipal: formatted[0] || null, 
-            noticiasSecundarias: formatted.slice(1)
+            noticiasSecundarias: formatted.slice(1),
+            loMasVisto
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -994,36 +1056,124 @@ app.get('/api/v1/noticias/:slug', async (req, res) => {
             const seen = new Set((relacionadas || []).map(r => r.id));
             relacionadas = [...(relacionadas || []), ...(extra || []).filter(r => !seen.has(r.id))].slice(0, 4);
         }
-        res.json({ noticia: formatearFront(noticia), valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
+        const { galeria, portadaCaption } = getArticleGalleryData(noticia.slug, noticia.imageUrl);
+        res.json({ noticia: { ...formatearFront(noticia), galeria, portadaCaption }, valoracion: val, comentarios: comments, relacionadas: relacionadas.map(formatearFront), user: req.user || null });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+function getArticleCaptions(slug) {
+    if (!slug) return {};
+    const safeSlug = path.basename(String(slug));
+    const capPath = path.join(__dirname, 'public', 'img', safeSlug, 'captions.json');
+    if (!fs.existsSync(capPath)) return {};
+    try {
+        return JSON.parse(fs.readFileSync(capPath, 'utf8'));
+    } catch (e) {
+        return {};
+    }
+}
+
+function getArticleGalleryData(slug, mainImageUrl) {
+    if (!slug) return { galeria: [], portadaCaption: '' };
+    const safeSlug = path.basename(String(slug));
+    const galleryDir = path.join(__dirname, 'public', 'img', safeSlug);
+    const captions = getArticleCaptions(safeSlug);
+    const mainFile = path.basename(String(mainImageUrl || '').split('?')[0]);
+    const portadaCaption = captions[mainFile] || '';
+    if (!fs.existsSync(galleryDir)) return { galeria: [], portadaCaption };
+    const galeria = fs.readdirSync(galleryDir)
+        .filter(f => /\.(jpe?g|png|webp)$/i.test(f))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .map(f => ({
+            url: `/img/${encodeURIComponent(safeSlug)}/${encodeURIComponent(f)}`,
+            caption: captions[f] || ''
+        }))
+        .filter(item => item.url !== mainImageUrl && `https://intlax.com${item.url}` !== mainImageUrl);
+    return { galeria, portadaCaption };
+}
+
+function formatEditorialHtml(text) {
+    const applyInline = (raw) => escapeHtmlAttr(raw).replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#FFFFFF; font-weight:800;">$1</strong>');
+    const blocks = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
+    let firstParagraphDone = false;
+    return blocks.map(block => {
+        const photoMatch = block.match(/^\[\[FOTO:([^|\]]+)(?:\|([^\]]*))?\]\]$/);
+        if (photoMatch) {
+            const url = photoMatch[1].trim();
+            const caption = (photoMatch[2] || '').trim();
+            if (!/^(\/|https?:\/\/)/i.test(url)) return '';
+            return `<figure style="margin:24px 0; background:#111113; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;">
+                <img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(caption || 'Imagen de la nota')}" loading="lazy" onclick="window.openImageLightbox && window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:78vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">
+                ${caption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(caption)}</figcaption>` : ''}
+            </figure>`;
+        }
+        if (block.startsWith('## ')) {
+            return `<h2 style="font-size:20px; font-weight:800; color:#FFFFFF; margin:28px 0 12px 0; padding:2px 0 2px 12px; border-left:4px solid #FFCC00; line-height:1.3;">${applyInline(block.slice(3).trim())}</h2>`;
+        }
+        if (block.startsWith('> ')) {
+            return `<blockquote style="margin:24px 0; padding:18px 20px; background:linear-gradient(135deg, #1E1C14 0%, #17171A 100%); border-left:4px solid #FFCC00; border-radius:0 14px 14px 0; color:#F5F5F7; font-size:18px; font-style:italic; line-height:1.6; font-weight:600;">${applyInline(block.slice(2).trim())}</blockquote>`;
+        }
+        if (!firstParagraphDone) {
+            firstParagraphDone = true;
+            return `<p style="margin:0 0 20px 0; padding-bottom:18px; border-bottom:1px solid #2C2C2E; font-size:18px; line-height:1.75; color:#F2F2F7;">${applyInline(block)}</p>`;
+        }
+        return `<p style="margin:0 0 18px 0; font-size:17px; line-height:1.8; color:#D1D1D6;">${applyInline(block)}</p>`;
+    }).join('');
+}
+
 app.post('/api/v1/valorar', createRateLimiter(60 * 1000, 30), async (req, res) => {
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+    const ip = String(rawIp).split(',')[0].trim();
     const { noticia_id } = req.body || {};
     const puntosNum = Number(req.body && req.body.puntos);
     if (!noticia_id || !Number.isInteger(puntosNum) || puntosNum < 1 || puntosNum > 5) {
         return res.status(400).json({ error: 'Parámetros inválidos (puntos debe ser 1 a 5).' });
     }
     try {
-        // Registrar voto
-        await dbQuery.execute('INSERT INTO valoraciones (noticia_id, user_id, puntos, ip_address) VALUES (?, ?, ?, ?)', [noticia_id, req.user ? req.user.id : null, puntosNum, ip]);
-        
-        // Si el voto es positivo (4 o 5), incrementamos el contador rápido de la noticia
-        if (puntosNum >= 4) {
-            await dbQuery.execute('UPDATE noticias SET votos_positivos_count = votos_positivos_count + 1 WHERE id = ?', [noticia_id]);
+        const userId = req.user ? req.user.id : null;
+        let existing = null;
+        if (userId) {
+            existing = await dbQuery.get(
+                'SELECT id FROM valoraciones WHERE noticia_id = ? AND user_id = ? LIMIT 1',
+                [noticia_id, userId]
+            );
+        } else if (ip) {
+            existing = await dbQuery.get(
+                'SELECT id FROM valoraciones WHERE noticia_id = ? AND user_id IS NULL AND ip_address = ? LIMIT 1',
+                [noticia_id, ip]
+            );
         }
 
-        // Obtener estadísticas actualizadas
-        const stats = await dbQuery.get('SELECT AVG(puntos) as promedio, COUNT(*) as total FROM valoraciones WHERE noticia_id = ?', [noticia_id]);
+        let actualizado = false;
+        if (existing) {
+            await dbQuery.execute('UPDATE valoraciones SET puntos = ? WHERE id = ?', [puntosNum, existing.id]);
+            actualizado = true;
+        } else {
+            await dbQuery.execute(
+                'INSERT INTO valoraciones (noticia_id, user_id, puntos, ip_address) VALUES (?, ?, ?, ?)',
+                [noticia_id, userId, puntosNum, ip]
+            );
+        }
+
+        // Recalcular promedio real, total de votos y votos positivos desde la tabla valoraciones
+        const stats = await dbQuery.get(
+            'SELECT AVG(puntos) as promedio, COUNT(*) as total, SUM(CASE WHEN puntos >= 4 THEN 1 ELSE 0 END) as positivos FROM valoraciones WHERE noticia_id = ?',
+            [noticia_id]
+        );
+        const total = Number(stats && stats.total) || 0;
+        const positivos = Number(stats && stats.positivos) || 0;
+        const promedio = total > 0 ? Math.round((Number(stats.promedio) || 0) * 10) / 10 : 0;
         
-        // Actualizar el promedio y total en la tabla noticias para caché/feed rápido
-        await dbQuery.execute('UPDATE noticias SET puntuacion = ?, votos_totales_count = ? WHERE id = ?', [Math.round(stats.promedio || 3), stats.total || 0, noticia_id]);
+        await dbQuery.execute(
+            'UPDATE noticias SET puntuacion = ?, votos_totales_count = ?, votos_positivos_count = ? WHERE id = ?',
+            [promedio, total, positivos, noticia_id]
+        );
 
         res.json({ 
             ok: true, 
-            promedio: stats.promedio || 0, 
-            total: stats.total || 0 
+            promedio, 
+            total,
+            actualizado
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -1454,7 +1604,7 @@ app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
         const slug = (customSlug && String(customSlug).trim()) ? String(customSlug).trim() : generarSlug(titulo);
         const now = (customFecha && String(customFecha).trim()) ? String(customFecha).trim() : new Date().toISOString().slice(0, 19).replace('T', ' ');
         const vistasVal = Number.isFinite(Number(customVistas)) ? Number(customVistas) : 0;
-        const puntosVal = Number.isFinite(Number(customPuntos)) ? Number(customPuntos) : 50;
+        const puntosVal = (Number.isFinite(Number(customPuntos)) && Number(customPuntos) >= 0 && Number(customPuntos) <= 5) ? Number(customPuntos) : 0;
         const coords = MUNICIPIO_COORDS[municipio_tag] || MUNICIPIO_COORDS["OTRO"];
         
         await dbQuery.execute(`
@@ -1510,9 +1660,9 @@ app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
                 slug,
                 fecha_publicacion: now
             });
-            fs.writeFileSync(vaultPath, JSON.stringify(vault, null, 2), { mode: 0o600 });
+            fs.writeFileSync(vaultPath, JSON.stringify(vault, null, 2), 'utf8');
         } catch (vaultErr) {
-            console.error('⚠️ Error guardando vault de respaldo:', vaultErr.message);
+            console.warn('No se pudo actualizar vault de respaldo:', vaultErr.message);
         }
         
         res.json({ ok: true, id, slug });
@@ -1772,11 +1922,18 @@ app.get('/rss.xml', async (req, res) => {
         const itemsXml = (rows || []).map(r => {
             const link = `${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`;
             const pubDate = new Date(r.fecha_publicacion || r.fecha_captura || Date.now()).toUTCString();
+            const cleanDesc = String(r.resumen || r.titulo || '')
+                .replace(/\[\[FOTO:[^\]]+\]\]/g, ' ')
+                .replace(/(^|\n)\s*(##|>)\s+/g, '$1')
+                .replace(/\*\*([^*]+)\*\*/g, '$1')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 300);
             return `  <item>\n` +
                 `    <title>${escapeHtmlAttr(r.titulo || '')}</title>\n` +
                 `    <link>${escapeHtmlAttr(link)}</link>\n` +
                 `    <guid isPermaLink="true">${escapeHtmlAttr(link)}</guid>\n` +
-                `    <description>${escapeHtmlAttr((r.resumen || r.titulo || '').slice(0, 300))}</description>\n` +
+                `    <description>${escapeHtmlAttr(cleanDesc)}</description>\n` +
                 `    <pubDate>${pubDate}</pubDate>\n` +
                 `  </item>`;
         }).join('\n');
@@ -1933,7 +2090,12 @@ app.get('/noticias/:slug', async (req, res) => {
         trackPageVisit(req, { ruta: `/noticias/${noticia.slug}`, tipo: 'noticia', referencia: noticia.slug });
 
         const canonicalUrl = `${SITE_URL}/noticias/${encodeURIComponent(noticia.slug)}`;
-        const rawSummary = (noticia.resumen || noticia.titulo || '').replace(/\s+/g, ' ').trim();
+        const rawSummary = (noticia.resumen || noticia.titulo || '')
+            .replace(/\[\[FOTO:[^\]]+\]\]/g, ' ')
+            .replace(/(^|\n)\s*(##|>)\s+/g, '$1')
+            .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim();
         const seoDesc = rawSummary.length > 160 ? `${rawSummary.slice(0, 157)}...` : rawSummary;
         const ogImage = (noticia.imageUrl && noticia.imageUrl.startsWith('http'))
             ? noticia.imageUrl
@@ -1982,16 +2144,12 @@ app.get('/noticias/:slug', async (req, res) => {
             );
         }
 
-        const paragraphsHtml = String(noticia.resumen || noticia.titulo || '')
-            .split(/\n+/)
-            .map(p => p.trim())
-            .filter(Boolean)
-            .map(p => `<p>${escapeHtmlAttr(p)}</p>`)
-            .join('');
+        const { galeria: ssrGallery, portadaCaption: ssrPortadaCaption } = getArticleGalleryData(noticia.slug, noticia.imageUrl);
+        const paragraphsHtml = formatEditorialHtml(noticia.resumen || noticia.titulo || '');
 
         const ssrArticleHtml = `
-            <article class="ssr-article" style="padding:20px; max-width:800px; margin:0 auto; color:#fff;">
-                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px;">
+            <article class="ssr-article" style="padding:18px; width:100%; max-width:800px; margin:0 auto; color:#fff; box-sizing:border-box; overflow-x:clip;">
+                <nav aria-label="Breadcrumb" style="font-size:12px; color:#8E8E93; margin-bottom:12px; overflow-wrap:anywhere;">
                     <a href="/" style="color:#FFCC00;">Inicio</a> ›
                     ${noticia.municipio_tag && noticia.municipio_tag !== 'OTRO'
                         ? `<a href="/municipio/${slugifyMunicipio(noticia.municipio_tag)}" style="color:#ccc;">${escapeHtmlAttr(noticia.municipio_tag)}</a> › `
@@ -2000,18 +2158,26 @@ app.get('/noticias/:slug', async (req, res) => {
                 </nav>
                 <header>
                     <p style="color:#FFCC00; font-weight:700; font-size:12px; text-transform:uppercase;">${escapeHtmlAttr(noticia.fuente || 'Intlax')}</p>
-                    <h1 style="font-size:28px; font-weight:800; line-height:1.2; margin:8px 0 12px 0;">${escapeHtmlAttr(noticia.titulo)}</h1>
+                    <h1 style="font-size:28px; font-weight:800; line-height:1.2; margin:8px 0 12px 0; overflow-wrap:anywhere;">${escapeHtmlAttr(noticia.titulo)}</h1>
                     <div style="font-size:13px; color:#8E8E93; margin-bottom:16px;">
                         <span>Por ${escapeHtmlAttr(authorName || noticia.fuente || 'Redacción Intlax')}</span> •
                         <time datetime="${escapeHtmlAttr(publishedIso || '')}">${publishedIso ? new Date(publishedIso).toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }) : 'Hoy'}</time>
                     </div>
                 </header>
-                <figure style="margin:0 0 20px 0;">
-                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(noticia.titulo)}" style="width:100%; height:auto; border-radius:12px;">
+                <figure style="margin:0 0 22px 0; background:#111113; border-radius:14px; overflow:hidden; border:1px solid #2C2C2E;">
+                    <img src="${escapeHtmlAttr(ogImage)}" alt="${escapeHtmlAttr(ssrPortadaCaption || noticia.titulo)}" onclick="window.openImageLightbox && window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:78vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">
+                    ${ssrPortadaCaption ? `<figcaption style="padding:10px 14px; font-size:13px; line-height:1.45; color:#A1A1A6; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(ssrPortadaCaption)}</figcaption>` : ''}
                 </figure>
-                <div class="article-body" style="font-size:17px; line-height:1.7; color:#E5E5EA;">
+                <div class="article-body" style="font-size:17px; line-height:1.8; color:#E5E5EA; overflow-wrap:anywhere;">
                     ${paragraphsHtml}
                 </div>
+                ${ssrGallery.length > 0 ? `
+                <section aria-label="Galería de fotos" style="margin-top:28px; width:100%; max-width:100%; overflow:hidden;">
+                    <h2 style="font-size:18px; font-weight:800; margin:0 0 12px 0; color:#FFCC00;">Galería de fotos (${ssrGallery.length})</h2>
+                    <div style="display:flex; align-items:center; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:10px;">
+                        ${ssrGallery.map((item, idx) => `<figure style="flex:0 0 88%; max-width:520px; scroll-snap-align:center; margin:0; background:#111113; border:1px solid #2C2C2E; border-radius:14px; overflow:hidden;"><img src="${escapeHtmlAttr(item.url)}" alt="${escapeHtmlAttr(item.caption || `${noticia.titulo} - Foto ${idx + 2}`)}" loading="lazy" onclick="window.openImageLightbox && window.openImageLightbox(this.src, this.alt)" style="width:100%; height:auto; max-height:65vh; object-fit:contain; display:block; margin:0 auto; cursor:zoom-in; background:#111113;">${item.caption ? `<figcaption style="padding:10px 14px; font-size:13px; color:#A1A1A6; line-height:1.45; border-top:1px solid #2C2C2E;">${escapeHtmlAttr(item.caption)}</figcaption>` : ''}</figure>`).join('')}
+                    </div>
+                </section>` : ''}
                 ${(relacionadas && relacionadas.length > 0) ? `
                 <section aria-label="Noticias relacionadas" style="margin-top:30px;">
                     <h2>Noticias relacionadas</h2>
@@ -2253,6 +2419,20 @@ app.get('/terminos', (req, res) => {
     trackPageVisit(req, { ruta: '/terminos', tipo: 'legal', referencia: 'terminos' });
     res.sendFile(path.join(__dirname, 'public/terminos.html'));
 });
+
+// Redirecciones 301 desde rutas del sitio anterior (SEO / Google News)
+app.get(['/quienes-somos', '/quienes-somos/'], (req, res) => res.redirect(301, '/nosotros'));
+app.get(['/tlaxcala', '/tlaxcala/'], (req, res) => res.redirect(301, '/'));
+app.get(['/municipios', '/municipios/'], (req, res) => res.redirect(301, '/'));
+app.get('/municipios/:nombre', (req, res) => res.redirect(301, `/municipio/${encodeURIComponent(slugifyMunicipio(req.params.nombre))}`));
+app.get(['/seguridad', '/seguridad/'], (req, res) => res.redirect(301, '/categoria/seguridad'));
+app.get(['/comunidad', '/comunidad/'], (req, res) => res.redirect(301, '/categoria/comunidad'));
+app.get(['/politica', '/politica/'], (req, res) => res.redirect(301, '/categoria/politica'));
+app.get(['/movilidad', '/movilidad/'], (req, res) => res.redirect(301, '/categoria/movilidad'));
+app.get(['/clima', '/clima/'], (req, res) => res.redirect(301, '/categoria/clima'));
+app.get(['/aviso-de-privacidad', '/aviso-de-privacidad/', '/aviso-de-privacidad.html', '/politica-de-cookies', '/politica-de-cookies/', '/politica-de-cookies.html'], (req, res) => res.redirect(301, '/privacidad'));
+app.get(['/terminos-y-condiciones', '/terminos-y-condiciones/', '/terminos-y-condiciones.html', '/codigo-de-etica', '/codigo-de-etica/', '/codigo-de-etica.html'], (req, res) => res.redirect(301, '/terminos'));
+app.get(['/publicidad', '/publicidad/'], (req, res) => res.redirect(301, '/contacto'));
 
 app.get('*', (req, res) => {
     try {
