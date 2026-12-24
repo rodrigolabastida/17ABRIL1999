@@ -263,7 +263,7 @@ function renderArticleDetail(noticia, relacionadas = []) {
                 
                 ${(noticia.link && !String(noticia.link).includes('intlax.com')) ? `<a href="${safeUrl(noticia.link)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width:100%; display:block; text-align:center; text-decoration:none; border:none; margin-bottom:15px; padding:18px; font-size:17px; border-radius:15px; box-shadow:0 10px 30px rgba(255,204,0,0.2); color:#000; font-weight:800; box-sizing:border-box;">VER NOTA COMPLETA</a>` : ''}
                 
-                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:40px;">
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:20px;">
                     <button onclick="shareArticle('${(noticia.title || '').replace(/'/g, "\\\\'")}', window.location.origin + '/noticias/${noticia.slug}')" class="btn-secondary" style="display:flex; align-items:center; justify-content:center; gap:8px; padding:15px; border-radius:12px; font-size:15px; font-weight:700;">
                         <i class='bx bx-share-alt'></i> Compartir
                     </button>
@@ -271,6 +271,15 @@ function renderArticleDetail(noticia, relacionadas = []) {
                         <i class='bx bx-bookmark'></i> Guardar
                     </button>
                 </div>
+
+                <a href="https://chat.whatsapp.com/KucaGJLrk0gLpxWjpxQV5E?s=sh&p=i&iam=2" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; gap:12px; background:linear-gradient(135deg, rgba(37,211,102,0.12) 0%, rgba(28,28,30,0.95) 100%); border:1px solid rgba(37,211,102,0.35); border-radius:14px; padding:12px 16px; margin-bottom:24px; text-decoration:none; color:#fff;">
+                    <i class='bx bxl-whatsapp' style="font-size:26px; color:#25D366; flex-shrink:0;"></i>
+                    <div style="flex:1; min-width:0;">
+                        <div style="font-size:13px; font-weight:800; color:#fff;">Únete a la comunidad en WhatsApp</div>
+                        <div style="font-size:11px; color:#A1A1AA;">Entérate al instante de las noticias de Tlaxcala</div>
+                    </div>
+                    <span style="font-size:11px; font-weight:800; color:#25D366; white-space:nowrap;">Unirme ›</span>
+                </a>
 
                 <div class="card" style="margin-bottom:25px; padding:25px; background:#1C1C1E; border-radius:20px; border:1px solid #333;">
                     <h3 style="font-size:19px; font-weight:800; margin-bottom:10px; display:flex; align-items:center; gap:10px;"><i class='bx bxs-check-shield' style="color:var(--accent); font-size:24px;"></i> Confiabilidad Ciudadana</h3>

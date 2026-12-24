@@ -1419,17 +1419,42 @@ app.get('/api/v1/admin/analytics', isAdmin, async (req, res) => {
     }
 });
 
+app.get('/api/v1/admin/export-notas', isAdmin, async (req, res) => {
+    try {
+        const rows = await dbQuery.all('SELECT * FROM noticias ORDER BY fecha_captura DESC');
+        res.json({
+            total: (rows || []).length,
+            exported_at: new Date().toISOString(),
+            notas: rows || []
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/v1/admin/purge-external', isAdmin, async (req, res) => {
+    try {
+        await dbQuery.execute("DELETE FROM noticias WHERE LOWER(COALESCE(fuente, '')) != 'intlax'");
+        const remaining = await dbQuery.get('SELECT COUNT(*) as total FROM noticias');
+        res.json({ ok: true, remaining: remaining ? remaining.total : 0 });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
     try {
-        const { titulo, resumen, imageUrl, fuente, autor, categoria_impacto, municipio_tag } = req.body;
+        const { titulo, resumen, imageUrl, fuente, autor, categoria_impacto, municipio_tag, slug: customSlug, fecha_publicacion: customFecha, vistas: customVistas, puntuacion: customPuntos } = req.body;
         
         if (!titulo || !resumen) {
             return res.status(400).json({ error: 'Título y resumen son requeridos.' });
         }
         
         const id = Math.random().toString(36).substr(2, 9);
-        const slug = generarSlug(titulo);
-        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        const slug = (customSlug && String(customSlug).trim()) ? String(customSlug).trim() : generarSlug(titulo);
+        const now = (customFecha && String(customFecha).trim()) ? String(customFecha).trim() : new Date().toISOString().slice(0, 19).replace('T', ' ');
+        const vistasVal = Number.isFinite(Number(customVistas)) ? Number(customVistas) : 0;
+        const puntosVal = Number.isFinite(Number(customPuntos)) ? Number(customPuntos) : 50;
         const coords = MUNICIPIO_COORDS[municipio_tag] || MUNICIPIO_COORDS["OTRO"];
         
         await dbQuery.execute(`
@@ -1443,8 +1468,8 @@ app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
             `https://intlax.com/noticias/${slug}`,
             fuente || 'Intlax',
             now,
-            50, 
-            0,  
+            puntosVal,
+            vistasVal,
             municipio_tag || 'Tlaxcala',
             coords.lat,
             coords.lng,
@@ -1456,6 +1481,39 @@ app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
             municipio_tag || 'OTRO',
             1.0
         ]);
+
+        // Copia de respaldo separada fuera de public/ en cada publicación
+        try {
+            const vaultCandidates = [
+                path.join(__dirname, '..', 'intlax_notas_vault.json'),
+                path.join(__dirname, 'notas_vault_backup.json')
+            ];
+            let vaultPath = vaultCandidates[1];
+            try {
+                fs.accessSync(path.join(__dirname, '..'), fs.constants.W_OK);
+                vaultPath = vaultCandidates[0];
+            } catch {}
+            let vault = [];
+            if (fs.existsSync(vaultPath)) {
+                vault = JSON.parse(fs.readFileSync(vaultPath, 'utf8'));
+                if (!Array.isArray(vault)) vault = [];
+            }
+            vault.unshift({
+                id,
+                titulo,
+                resumen,
+                imageUrl: imageUrl || '/img/placeholder-noticia.jpg',
+                fuente: fuente || 'Intlax',
+                autor: autor || 'INTLAX',
+                categoria_impacto: categoria_impacto || 'GENERAL',
+                municipio_tag: municipio_tag || 'OTRO',
+                slug,
+                fecha_publicacion: now
+            });
+            fs.writeFileSync(vaultPath, JSON.stringify(vault, null, 2), { mode: 0o600 });
+        } catch (vaultErr) {
+            console.error('⚠️ Error guardando vault de respaldo:', vaultErr.message);
+        }
         
         res.json({ ok: true, id, slug });
     } catch (err) {

@@ -11,6 +11,16 @@ async function deploy() {
     console.log(`📦 Preparando paquete de despliegue para ${TARGET_DOMAIN}...`);
 
     try {
+        // 0. Respaldo automático previo de notas antes de tocar producción
+        if (!process.argv.includes('--skip-backup')) {
+            console.log('🛡️ Ejecutando respaldo preventivo de notas antes de desplegar...');
+            try {
+                execSync(`node "${path.join(__dirname, 'backup_notas.js')}"`, { stdio: 'inherit', cwd: path.join(__dirname, '..') });
+            } catch (bErr) {
+                console.warn('⚠️ No se pudo completar el respaldo previo:', bErr.message);
+            }
+        }
+
         // 1. Limpiar despliegues anteriores
         if (fs.existsSync(TEMP_ZIP)) fs.unlinkSync(TEMP_ZIP);
 

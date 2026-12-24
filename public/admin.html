@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>Intlax | Admin Master Dashboard</title>
+    <link rel="icon" type="image/png" href="/favicon.png?v=2">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;700;800&display=swap" rel="stylesheet">
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -297,6 +298,7 @@
                     <div style="display:flex; gap:10px;">
                         <button class="btn btn-small" onclick="loadAnalytics()" style="background:#1F1F23; color:#fff; border:1px solid #333;"><i class='bx bx-refresh'></i> Actualizar</button>
                         <button class="btn btn-small" onclick="exportAnalyticsCsv()"><i class='bx bx-download'></i> Exportar CSV</button>
+                        <button class="btn btn-small" onclick="downloadNotasBackup()" style="background:#22C55E; color:#000;"><i class='bx bx-hdd'></i> Backup Notas</button>
                     </div>
                 </div>
 
@@ -861,6 +863,23 @@
             a.download = `intlax_analitica_${new Date().toISOString().slice(0,10)}.csv`;
             a.click();
             URL.revokeObjectURL(url);
+        }
+
+        async function downloadNotasBackup() {
+            try {
+                const res = await fetch('/api/v1/admin/export-notas');
+                if (!res.ok) return alert('Error exportando notas.');
+                const data = await res.json();
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `intlax_notas_backup_${new Date().toISOString().slice(0,10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                alert('No se pudo descargar el backup.');
+            }
         }
 
         // Llamar a gráficas tras el primer init
