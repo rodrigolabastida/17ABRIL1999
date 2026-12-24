@@ -1863,11 +1863,18 @@ app.get('/rss.xml', async (req, res) => {
         const itemsXml = (rows || []).map(r => {
             const link = `${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`;
             const pubDate = new Date(r.fecha_publicacion || r.fecha_captura || Date.now()).toUTCString();
+            const cleanDesc = String(r.resumen || r.titulo || '')
+                .replace(/\[\[FOTO:[^\]]+\]\]/g, ' ')
+                .replace(/(^|\n)\s*(##|>)\s+/g, '$1')
+                .replace(/\*\*([^*]+)\*\*/g, '$1')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 300);
             return `  <item>\n` +
                 `    <title>${escapeHtmlAttr(r.titulo || '')}</title>\n` +
                 `    <link>${escapeHtmlAttr(link)}</link>\n` +
                 `    <guid isPermaLink="true">${escapeHtmlAttr(link)}</guid>\n` +
-                `    <description>${escapeHtmlAttr((r.resumen || r.titulo || '').slice(0, 300))}</description>\n` +
+                `    <description>${escapeHtmlAttr(cleanDesc)}</description>\n` +
                 `    <pubDate>${pubDate}</pubDate>\n` +
                 `  </item>`;
         }).join('\n');
@@ -2353,6 +2360,20 @@ app.get('/terminos', (req, res) => {
     trackPageVisit(req, { ruta: '/terminos', tipo: 'legal', referencia: 'terminos' });
     res.sendFile(path.join(__dirname, 'public/terminos.html'));
 });
+
+// Redirecciones 301 desde rutas del sitio anterior (SEO / Google News)
+app.get(['/quienes-somos', '/quienes-somos/'], (req, res) => res.redirect(301, '/nosotros'));
+app.get(['/tlaxcala', '/tlaxcala/'], (req, res) => res.redirect(301, '/'));
+app.get(['/municipios', '/municipios/'], (req, res) => res.redirect(301, '/'));
+app.get('/municipios/:nombre', (req, res) => res.redirect(301, `/municipio/${encodeURIComponent(slugifyMunicipio(req.params.nombre))}`));
+app.get(['/seguridad', '/seguridad/'], (req, res) => res.redirect(301, '/categoria/seguridad'));
+app.get(['/comunidad', '/comunidad/'], (req, res) => res.redirect(301, '/categoria/comunidad'));
+app.get(['/politica', '/politica/'], (req, res) => res.redirect(301, '/categoria/politica'));
+app.get(['/movilidad', '/movilidad/'], (req, res) => res.redirect(301, '/categoria/movilidad'));
+app.get(['/clima', '/clima/'], (req, res) => res.redirect(301, '/categoria/clima'));
+app.get(['/aviso-de-privacidad', '/aviso-de-privacidad/', '/aviso-de-privacidad.html', '/politica-de-cookies', '/politica-de-cookies/', '/politica-de-cookies.html'], (req, res) => res.redirect(301, '/privacidad'));
+app.get(['/terminos-y-condiciones', '/terminos-y-condiciones/', '/terminos-y-condiciones.html', '/codigo-de-etica', '/codigo-de-etica/', '/codigo-de-etica.html'], (req, res) => res.redirect(301, '/terminos'));
+app.get(['/publicidad', '/publicidad/'], (req, res) => res.redirect(301, '/contacto'));
 
 app.get('*', (req, res) => {
     try {
