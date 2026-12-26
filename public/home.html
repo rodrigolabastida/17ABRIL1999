@@ -68,7 +68,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=7.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=7.1.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -411,10 +411,26 @@
                     <div id="den-track-result" class="denuncia-track-result"></div>
                 </div>
 
-                <!-- Tab 3: Denuncias publicadas -->
-                <div id="denuncia-panel-publicas" class="denuncia-panel hidden">
+                <!-- Foro público de quejas y denuncias (visible siempre como espacio ciudadano) -->
+                <div id="den-foro-section" class="denuncia-foro-section">
+                    <div class="denuncia-foro-header">
+                        <h3><i class='bx bx-message-square-detail'></i> Foro público de quejas verificadas</h3>
+                        <p>Reportes anónimos revisados y aceptados por redacción para que toda la ciudadanía pueda verlos y apoyarlos.</p>
+                    </div>
+                    <div class="denuncia-filter-chips" role="group" aria-label="Filtrar quejas por categoría">
+                        <button type="button" class="denuncia-chip active" onclick="window.filterPublicDenuncias('Todas', this)">Todas</button>
+                        <button type="button" class="denuncia-chip" onclick="window.filterPublicDenuncias('Seguridad', this)">Seguridad</button>
+                        <button type="button" class="denuncia-chip" onclick="window.filterPublicDenuncias('Baches / Vialidad', this)">Baches / Vialidad</button>
+                        <button type="button" class="denuncia-chip" onclick="window.filterPublicDenuncias('Alumbrado', this)">Alumbrado</button>
+                        <button type="button" class="denuncia-chip" onclick="window.filterPublicDenuncias('Agua / Drenaje', this)">Agua / Drenaje</button>
+                        <button type="button" class="denuncia-chip" onclick="window.filterPublicDenuncias('Servicios Públicos', this)">Servicios Públicos</button>
+                        <button type="button" class="denuncia-chip" onclick="window.filterPublicDenuncias('Corrupción / Abuso', this)">Corrupción / Abuso</button>
+                    </div>
                     <div id="den-publicas-list" class="denuncia-publicas-list">
                         <p style="color:#8E8E93; text-align:center; padding:24px;">Cargando reportes...</p>
+                    </div>
+                    <div id="den-publicas-more-wrap" class="denuncia-more-wrap hidden">
+                        <button type="button" id="den-publicas-more-btn" class="denuncia-more-btn" onclick="window.toggleMorePublicDenuncias()">Ver más reportes</button>
                     </div>
                 </div>
             </div>
@@ -539,6 +555,6 @@
         </figure>
     </div>
 
-    <script src="/js/intlax_elite_v14.js?v=7.0.0"></script>
+    <script src="/js/intlax_elite_v14.js?v=7.1.0"></script>
 </body>
 </html>

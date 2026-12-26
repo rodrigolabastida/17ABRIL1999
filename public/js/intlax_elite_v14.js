@@ -742,6 +742,7 @@ function setupBottomNav() {
         } else if (viewId === 'denuncias') {
             document.getElementById('denuncias-view').classList.remove('hidden');
             denunciasBtn.classList.add('active');
+            if (typeof window.loadPublicDenuncias === 'function') window.loadPublicDenuncias();
         }
     }
 
@@ -1530,16 +1531,42 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight') window.stepImageLightbox(1);
 });
 
-// --- Buzón de Denuncias Ciudadanas (100% Anónimo) ---
+// --- Buzón de Denuncias Ciudadanas (100% Anónimo) + Foro Público ---
+let publicDenunciasCache = [];
+let publicDenunciasCategory = 'Todas';
+let publicDenunciasShowAll = false;
+const DENUNCIAS_PAGE_LIMIT = 5;
+
+function getSupportedFolios() {
+    try {
+        return new Set(JSON.parse(localStorage.getItem('intlax_apoyos_denuncias') || '[]'));
+    } catch {
+        return new Set();
+    }
+}
+
+function saveSupportedFolio(folio) {
+    try {
+        const set = getSupportedFolios();
+        set.add(folio);
+        localStorage.setItem('intlax_apoyos_denuncias', JSON.stringify(Array.from(set)));
+    } catch {}
+}
+
 window.switchDenunciaTab = (tab) => {
+    if (tab === 'publicas') {
+        const foro = document.getElementById('den-foro-section');
+        if (foro) foro.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        window.loadPublicDenuncias(publicDenunciasCategory);
+        return;
+    }
     document.querySelectorAll('.denuncia-tab').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.tab === tab);
     });
-    ['enviar', 'seguir', 'publicas'].forEach(id => {
+    ['enviar', 'seguir'].forEach(id => {
         const panel = document.getElementById(`denuncia-panel-${id}`);
         if (panel) panel.classList.toggle('hidden', id !== tab);
     });
-    if (tab === 'publicas') window.loadPublicDenuncias();
 };
 
 window.submitDenunciaAnonima = async (e) => {
@@ -1607,9 +1634,11 @@ window.resetDenunciaForm = () => {
     document.getElementById('den-folio-result')?.classList.add('hidden');
 };
 
-function renderDenunciaCard(d, showFolio = true) {
+function renderDenunciaCard(d, showFolio = true, showApoyo = false) {
     const statusClass = `denuncia-status-${String(d.estado || 'Recibida').split(' ')[0]}`;
     const fechaTxt = d.fecha ? new Date(d.fecha).toLocaleDateString('es-MX', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    const supported = getSupportedFolios().has(d.folio);
+    const apoyosCount = Number(d.apoyos || 0);
     return `
         <article class="denuncia-card">
             <div class="denuncia-card-top">
@@ -1623,9 +1652,78 @@ function renderDenunciaCard(d, showFolio = true) {
             </div>
             <div class="denuncia-card-desc">${escapeAttr(d.descripcion)}</div>
             ${d.nota_admin ? `<div class="denuncia-admin-reply"><strong>Respuesta Redacción Intlax:</strong> ${escapeAttr(d.nota_admin)}</div>` : ''}
+            ${showApoyo && d.folio ? `
+                <div class="denuncia-card-footer">
+                    <span style="font-size:11px; color:#8E8E93;">Reporte ciudadano verificado</span>
+                    <button type="button" class="denuncia-apoyar-btn ${supported ? 'apoyada' : ''}" ${supported ? 'disabled' : ''} onclick="window.apoyarDenuncia('${escapeAttr(d.folio)}', this)">
+                        <i class='bx ${supported ? 'bxs-like' : 'bx-like'}'></i>
+                        <span>${supported ? 'Apoyada' : 'Apoyar'} (<span class="apoyo-count">${apoyosCount}</span>)</span>
+                    </button>
+                </div>
+            ` : ''}
         </article>
     `;
 }
+
+window.apoyarDenuncia = async (folio, btn) => {
+    if (!folio || !btn || btn.disabled) return;
+    if (getSupportedFolios().has(folio)) return;
+    btn.disabled = true;
+    try {
+        const res = await fetch(`/api/v1/denuncias/${encodeURIComponent(folio)}/apoyar`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+            btn.disabled = false;
+            return;
+        }
+        saveSupportedFolio(folio);
+        btn.classList.add('apoyada');
+        const count = Number(data.apoyos || 0);
+        btn.innerHTML = `<i class='bx bxs-like'></i><span>Apoyada (<span class="apoyo-count">${count}</span>)</span>`;
+        const cached = publicDenunciasCache.find(item => item.folio === folio);
+        if (cached) cached.apoyos = count;
+    } catch {
+        btn.disabled = false;
+    }
+};
+
+function renderPublicDenunciasList() {
+    const list = document.getElementById('den-publicas-list');
+    const moreWrap = document.getElementById('den-publicas-more-wrap');
+    const moreBtn = document.getElementById('den-publicas-more-btn');
+    if (!list) return;
+
+    if (!publicDenunciasCache.length) {
+        list.innerHTML = `<p style="color:#8E8E93; text-align:center; padding:24px;">Aún no hay reportes publicados en esta categoría. ¡Puedes ser el primero en enviar una denuncia anónima!</p>`;
+        if (moreWrap) moreWrap.classList.add('hidden');
+        return;
+    }
+
+    const visible = publicDenunciasShowAll ? publicDenunciasCache : publicDenunciasCache.slice(0, DENUNCIAS_PAGE_LIMIT);
+    list.innerHTML = visible.map(d => renderDenunciaCard(d, false, true)).join('');
+
+    if (moreWrap && moreBtn) {
+        if (publicDenunciasCache.length > DENUNCIAS_PAGE_LIMIT) {
+            moreWrap.classList.remove('hidden');
+            const remaining = publicDenunciasCache.length - DENUNCIAS_PAGE_LIMIT;
+            moreBtn.textContent = publicDenunciasShowAll ? 'Ver menos reportes' : `Ver más reportes (${remaining} restantes)`;
+        } else {
+            moreWrap.classList.add('hidden');
+        }
+    }
+}
+
+window.toggleMorePublicDenuncias = () => {
+    publicDenunciasShowAll = !publicDenunciasShowAll;
+    renderPublicDenunciasList();
+};
+
+window.filterPublicDenuncias = (categoria, btn) => {
+    publicDenunciasCategory = categoria || 'Todas';
+    publicDenunciasShowAll = false;
+    document.querySelectorAll('.denuncia-chip').forEach(c => c.classList.toggle('active', c === btn));
+    window.loadPublicDenuncias(publicDenunciasCategory);
+};
 
 window.buscarDenunciaFolio = async (e) => {
     e.preventDefault();
@@ -1640,27 +1738,24 @@ window.buscarDenunciaFolio = async (e) => {
             box.innerHTML = `<div class="denuncia-error">${escapeAttr(data.error || 'No se encontró el folio.')}</div>`;
             return;
         }
-        box.innerHTML = renderDenunciaCard(data.denuncia, true);
+        box.innerHTML = renderDenunciaCard(data.denuncia, true, false);
     } catch {
         box.innerHTML = `<div class="denuncia-error">Error de conexión al consultar el folio.</div>`;
     }
 };
 
-window.loadPublicDenuncias = async () => {
+window.loadPublicDenuncias = async (categoria) => {
     const list = document.getElementById('den-publicas-list');
     if (!list) return;
+    const cat = categoria !== undefined ? categoria : publicDenunciasCategory;
     list.innerHTML = `<p style="color:#8E8E93; text-align:center; padding:20px;">Cargando reportes...</p>`;
     try {
-        const res = await fetch('/api/v1/denuncias/publicas');
+        const qs = cat && cat !== 'Todas' ? `?categoria=${encodeURIComponent(cat)}` : '';
+        const res = await fetch(`/api/v1/denuncias/publicas${qs}`);
         const data = await res.json();
-        const items = data.denuncias || [];
-        if (!items.length) {
-            list.innerHTML = `<p style="color:#8E8E93; text-align:center; padding:24px;">Aún no hay reportes publicados. ¡Puedes ser el primero en enviar una denuncia anónima!</p>`;
-            return;
-        }
-        list.innerHTML = items.map(d => renderDenunciaCard(d, false)).join('');
+        publicDenunciasCache = data.denuncias || [];
+        renderPublicDenunciasList();
     } catch {
         list.innerHTML = `<div class="denuncia-error">No se pudieron cargar las denuncias publicadas.</div>`;
     }
 };
-

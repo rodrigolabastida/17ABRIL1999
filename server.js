@@ -387,12 +387,14 @@ async function initDB() {
                 contacto_opcional VARCHAR(180) DEFAULT '',
                 estado VARCHAR(40) DEFAULT 'Recibida',
                 publica TINYINT(1) DEFAULT 0,
+                apoyos INT DEFAULT 0,
                 nota_admin TEXT,
                 ip_hash VARCHAR(64) DEFAULT '',
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             )`
         ];
         for (const sql of schema) { await pool.execute(sql); }
+        try { await pool.execute('ALTER TABLE denuncias ADD COLUMN apoyos INT DEFAULT 0'); } catch (_) {}
         
         // Limpieza profunda: Eliminar noticias residuales de Google News (sin imágenes reales)
         await pool.execute("DELETE FROM noticias WHERE fuente = 'Google News' OR imageUrl LIKE '%googleusercontent.com%' OR imageUrl LIKE '%placeholder%'");
@@ -506,12 +508,14 @@ async function initDB() {
                 contacto_opcional TEXT DEFAULT '',
                 estado TEXT DEFAULT 'Recibida',
                 publica INTEGER DEFAULT 0,
+                apoyos INTEGER DEFAULT 0,
                 nota_admin TEXT DEFAULT '',
                 ip_hash TEXT DEFAULT '',
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             );
         `;
         sqliteDB.exec(sqliteSchema, () => {
+            sqliteDB.run(`ALTER TABLE denuncias ADD COLUMN apoyos INTEGER DEFAULT 0`, () => {});
             // Migración segura para bases existentes sin la columna votos_totales_count
             sqliteDB.run(`ALTER TABLE noticias ADD COLUMN votos_totales_count INTEGER DEFAULT 0`, () => {
                 // Limpiar puntuaciones legadas fuera de rango (0–5) cuando no hay votos
@@ -1795,14 +1799,45 @@ app.post('/api/v1/denuncias', createRateLimiter(15 * 60 * 1000, 6), async (req, 
 
 app.get('/api/v1/denuncias/publicas', async (req, res) => {
     try {
-        const rows = await dbQuery.all(
-            `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, nota_admin, fecha
-             FROM denuncias
-             WHERE publica = 1
-             ORDER BY fecha DESC
-             LIMIT 30`
-        );
+        const categoria = String(req.query.categoria || '').trim();
+        let rows;
+        if (categoria && categoria !== 'Todas' && DENUNCIA_CATEGORIAS.has(categoria)) {
+            rows = await dbQuery.all(
+                `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, nota_admin, COALESCE(apoyos, 0) as apoyos, fecha
+                 FROM denuncias
+                 WHERE publica = 1 AND categoria = ?
+                 ORDER BY fecha DESC
+                 LIMIT 60`,
+                [categoria]
+            );
+        } else {
+            rows = await dbQuery.all(
+                `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, nota_admin, COALESCE(apoyos, 0) as apoyos, fecha
+                 FROM denuncias
+                 WHERE publica = 1
+                 ORDER BY fecha DESC
+                 LIMIT 60`
+            );
+        }
         res.json({ denuncias: rows || [] });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/v1/denuncias/:folio/apoyar', createRateLimiter(60 * 1000, 30), async (req, res) => {
+    try {
+        const folio = String(req.params.folio || '').trim().toUpperCase();
+        if (!/^DEN-\d{4}-[A-Z0-9]{4,8}$/.test(folio)) {
+            return res.status(400).json({ error: 'Folio inválido.' });
+        }
+        const row = await dbQuery.get('SELECT id FROM denuncias WHERE folio = ? AND publica = 1 LIMIT 1', [folio]);
+        if (!row) {
+            return res.status(404).json({ error: 'Denuncia no encontrada o no publicada.' });
+        }
+        await dbQuery.execute('UPDATE denuncias SET apoyos = COALESCE(apoyos, 0) + 1 WHERE id = ?', [row.id]);
+        const updated = await dbQuery.get('SELECT COALESCE(apoyos, 0) as apoyos FROM denuncias WHERE id = ?', [row.id]);
+        res.json({ ok: true, apoyos: Number(updated?.apoyos || 0) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -1815,7 +1850,7 @@ app.get('/api/v1/denuncias/folio/:folio', createRateLimiter(60 * 1000, 20), asyn
             return res.status(400).json({ error: 'Formato de folio inválido (ejemplo: DEN-2026-1234A).' });
         }
         const row = await dbQuery.get(
-            `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, publica, nota_admin, fecha
+            `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, publica, nota_admin, COALESCE(apoyos, 0) as apoyos, fecha
              FROM denuncias
              WHERE folio = ?
              LIMIT 1`,
@@ -1833,12 +1868,34 @@ app.get('/api/v1/denuncias/folio/:folio', createRateLimiter(60 * 1000, 20), asyn
 app.get('/api/v1/admin/denuncias', isAdmin, async (req, res) => {
     try {
         const rows = await dbQuery.all(
-            `SELECT id, folio, categoria, municipio, ubicacion, descripcion, contacto_opcional, estado, publica, nota_admin, fecha
+            `SELECT id, folio, categoria, municipio, ubicacion, descripcion, contacto_opcional, estado, publica, nota_admin, COALESCE(apoyos, 0) as apoyos, fecha
              FROM denuncias
              ORDER BY fecha DESC
              LIMIT 200`
         );
-        res.json({ ok: true, denuncias: rows || [] });
+        const list = rows || [];
+        res.json({
+            ok: true,
+            denuncias: list,
+            resumen: {
+                total: list.length,
+                pendientes: list.filter(d => d.estado === 'Recibida' || d.estado === 'En revisión').length,
+                publicadas: list.filter(d => Number(d.publica) === 1).length
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/v1/admin/export-denuncias', isAdmin, async (req, res) => {
+    try {
+        const rows = await dbQuery.all('SELECT * FROM denuncias ORDER BY fecha DESC');
+        res.json({
+            total: (rows || []).length,
+            exported_at: new Date().toISOString(),
+            denuncias: rows || []
+        });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
