@@ -395,6 +395,9 @@ async function initDB() {
         ];
         for (const sql of schema) { await pool.execute(sql); }
         try { await pool.execute('ALTER TABLE denuncias ADD COLUMN apoyos INT DEFAULT 0'); } catch (_) {}
+        try { await pool.execute('ALTER TABLE usuarios ADD COLUMN username VARCHAR(60) UNIQUE'); } catch (_) {}
+        try { await pool.execute('ALTER TABLE usuarios ADD COLUMN password_hash VARCHAR(255)'); } catch (_) {}
+        try { await pool.execute("ALTER TABLE usuarios ADD COLUMN auth_provider VARCHAR(30) DEFAULT 'local'"); } catch (_) {}
         
         // Limpieza profunda: Eliminar noticias residuales de Google News (sin imágenes reales)
         await pool.execute("DELETE FROM noticias WHERE fuente = 'Google News' OR imageUrl LIKE '%googleusercontent.com%' OR imageUrl LIKE '%placeholder%'");
@@ -516,6 +519,10 @@ async function initDB() {
         `;
         sqliteDB.exec(sqliteSchema, () => {
             sqliteDB.run(`ALTER TABLE denuncias ADD COLUMN apoyos INTEGER DEFAULT 0`, () => {});
+            sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN username TEXT`, () => {});
+            sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN password_hash TEXT`, () => {});
+            sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN auth_provider TEXT DEFAULT 'local'`, () => {});
+            sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN puntos_reputacion INTEGER DEFAULT 0`, () => {});
             // Migración segura para bases existentes sin la columna votos_totales_count
             sqliteDB.run(`ALTER TABLE noticias ADD COLUMN votos_totales_count INTEGER DEFAULT 0`, () => {
                 // Limpiar puntuaciones legadas fuera de rango (0–5) cuando no hay votos
@@ -572,11 +579,40 @@ if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     }));
 }
 
+function hashUserPassword(password) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+}
+
+function verifyUserPassword(password, storedHash) {
+    if (typeof password !== 'string' || typeof storedHash !== 'string' || !storedHash.includes(':')) return false;
+    const [salt, hashHex] = storedHash.split(':');
+    if (!salt || !hashHex) return false;
+    try {
+        const derived = crypto.scryptSync(password, salt, 64);
+        const expected = Buffer.from(hashHex, 'hex');
+        return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    } catch {
+        return false;
+    }
+}
+
+function sanitizeUserForClient(u) {
+    if (!u) return null;
+    const { password_hash, ...safe } = u;
+    return {
+        ...safe,
+        foto_perfil: safe.foto_perfil || '/img/logo-circle.png',
+        puntos_reputacion: Number(safe.puntos_reputacion || 0)
+    };
+}
+
 passport.serializeUser((user, done) => done(null, user.id));
 passport.deserializeUser(async (id, done) => {
     try {
         const user = await dbQuery.get('SELECT * FROM usuarios WHERE id = ?', [id]);
-        done(null, user);
+        done(null, sanitizeUserForClient(user));
     } catch (err) { done(err); }
 });
 
@@ -1737,8 +1773,9 @@ app.delete('/api/v1/admin/noticias/:id', isAdmin, async (req, res) => {
 
 app.get('/api/v1/user-status', (req, res) => {
     if (!req.user) return res.json({});
+    const safeUser = sanitizeUserForClient(req.user);
     const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
-    res.json({ ...req.user, isAdmin: (req.user.rol === 'admin' || req.user.email === adminEmail) });
+    res.json({ ...safeUser, isAdmin: (safeUser.rol === 'admin' || safeUser.email === adminEmail) });
 });
 
 // --- BUZÓN DE DENUNCIAS CIUDADANAS (100% ANÓNIMO) ---
@@ -1956,6 +1993,96 @@ app.delete('/api/v1/admin/denuncias/:id', isAdmin, async (req, res) => {
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
+});
+
+// Local Auth Routes (Registro / Inicio de sesión con correo o usuario y contraseña)
+app.post('/api/v1/auth/register', createRateLimiter(15 * 60 * 1000, 10), async (req, res) => {
+    try {
+        const nombre = String(req.body?.nombre || '').trim().slice(0, 80);
+        const usernameRaw = String(req.body?.username || '').trim().toLowerCase();
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const password = String(req.body?.password || '');
+        const passwordConfirm = req.body?.passwordConfirm !== undefined ? String(req.body.passwordConfirm) : password;
+
+        if (nombre.length < 2) {
+            return res.status(400).json({ error: 'Escribe tu nombre completo (mínimo 2 caracteres).' });
+        }
+        if (!/^[a-z0-9._-]{3,30}$/.test(usernameRaw)) {
+            return res.status(400).json({ error: 'El usuario debe tener entre 3 y 30 caracteres (solo letras, números, punto, guion o guion bajo).' });
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+            return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+        }
+        if (password.length < 8) {
+            return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres.' });
+        }
+        if (password !== passwordConfirm) {
+            return res.status(400).json({ error: 'Las contraseñas no coinciden.' });
+        }
+
+        const existingEmail = await dbQuery.get('SELECT id FROM usuarios WHERE LOWER(email) = ? LIMIT 1', [email]);
+        if (existingEmail) {
+            return res.status(409).json({ error: 'Ese correo electrónico ya está registrado. Inicia sesión.' });
+        }
+        const existingUser = await dbQuery.get('SELECT id FROM usuarios WHERE LOWER(username) = ? LIMIT 1', [usernameRaw]);
+        if (existingUser) {
+            return res.status(409).json({ error: 'Ese nombre de usuario ya está en uso. Elige otro.' });
+        }
+
+        const passwordHash = hashUserPassword(password);
+        const result = await dbQuery.execute(
+            `INSERT INTO usuarios (nombre, username, email, password_hash, foto_perfil, rol, auth_provider, puntos_reputacion)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [nombre, usernameRaw, email, passwordHash, '/img/logo-circle.png', 'user', 'local', 0]
+        );
+        const newId = result?.insertId || result?.lastID;
+        const created = newId
+            ? await dbQuery.get('SELECT * FROM usuarios WHERE id = ? LIMIT 1', [newId])
+            : await dbQuery.get('SELECT * FROM usuarios WHERE LOWER(email) = ? LIMIT 1', [email]);
+        const safeUser = sanitizeUserForClient(created);
+
+        req.login(safeUser, (err) => {
+            if (err) return res.status(500).json({ error: 'Cuenta creada, pero no se pudo iniciar sesión automáticamente.' });
+            res.status(201).json({ ok: true, user: safeUser });
+        });
+    } catch (err) {
+        console.error('Error en registro local:', err);
+        res.status(500).json({ error: 'No se pudo completar el registro. Intenta de nuevo.' });
+    }
+});
+
+app.post('/api/v1/auth/login', createRateLimiter(15 * 60 * 1000, 15), async (req, res) => {
+    try {
+        const identifier = String(req.body?.identifier || req.body?.email || req.body?.username || '').trim().toLowerCase();
+        const password = String(req.body?.password || '');
+
+        if (!identifier || !password) {
+            return res.status(400).json({ error: 'Ingresa tu correo/usuario y tu contraseña.' });
+        }
+
+        const user = await dbQuery.get(
+            'SELECT * FROM usuarios WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1',
+            [identifier, identifier]
+        );
+        if (!user || !user.password_hash || !verifyUserPassword(password, user.password_hash)) {
+            return res.status(401).json({ error: 'Correo/usuario o contraseña incorrectos.' });
+        }
+
+        const safeUser = sanitizeUserForClient(user);
+        req.login(safeUser, (err) => {
+            if (err) return res.status(500).json({ error: 'No se pudo iniciar sesión.' });
+            res.json({ ok: true, user: safeUser });
+        });
+    } catch (err) {
+        console.error('Error en login local:', err);
+        res.status(500).json({ error: 'Error al iniciar sesión. Intenta de nuevo.' });
+    }
+});
+
+app.post('/api/v1/auth/logout', (req, res) => {
+    req.logout(() => {
+        res.json({ ok: true });
+    });
 });
 
 // Auth Routes

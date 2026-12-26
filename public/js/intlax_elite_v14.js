@@ -487,9 +487,10 @@ async function checkUserSession() {
         const user = await response.json();
         const container = document.getElementById('user-auth-container');
         if (user && user.id) {
-            container.innerHTML = `<img src="${user.foto_perfil}" style="width:32px;height:32px;border-radius:50%;border:2px solid var(--accent)" onclick="location.href='/auth/logout'">`;
+            const avatar = safeUrl(user.foto_perfil || '/img/logo-circle.png', '/img/logo-circle.png');
+            container.innerHTML = `<img src="${avatar}" alt="${escapeAttr(user.nombre || 'Perfil')}" style="width:32px;height:32px;border-radius:50%;border:2px solid var(--accent);object-fit:cover;cursor:pointer;" onclick="document.getElementById('nav-profile')?.click()">`;
         } else {
-            container.innerHTML = `<i class='bx bxs-user-circle' style="font-size: 32px; color: var(--text-sec);" onclick="location.href='/auth/google'"></i>`;
+            container.innerHTML = `<i class='bx bxs-user-circle' style="font-size: 32px; color: var(--text-sec); cursor:pointer;" title="Iniciar sesión" onclick="document.getElementById('nav-profile')?.click()"></i>`;
         }
     } catch (e) {}
 }
@@ -781,6 +782,99 @@ function setupBottomNav() {
     }
 }
 
+window.switchAuthTab = (tab) => {
+    document.querySelectorAll('.auth-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    document.getElementById('auth-login-form')?.classList.toggle('hidden', tab !== 'login');
+    document.getElementById('auth-register-form')?.classList.toggle('hidden', tab !== 'register');
+    ['auth-login-error', 'auth-register-error'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.classList.add('hidden'); el.textContent = ''; }
+    });
+};
+
+window.toggleAuthPassword = (inputId, btn) => {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    const isPass = inp.type === 'password';
+    inp.type = isPass ? 'text' : 'password';
+    if (btn) btn.innerHTML = `<i class='bx ${isPass ? 'bx-hide' : 'bx-show'}'></i>`;
+};
+
+window.submitLocalLogin = async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('auth-login-error');
+    const btn = document.getElementById('auth-login-submit');
+    if (errBox) { errBox.classList.add('hidden'); errBox.textContent = ''; }
+    const identifier = document.getElementById('auth-login-id')?.value.trim() || '';
+    const password = document.getElementById('auth-login-pass')?.value || '';
+    if (btn) { btn.disabled = true; btn.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Entrando..."; }
+    try {
+        const res = await fetch('/api/v1/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier, password })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            if (errBox) { errBox.textContent = data.error || 'Credenciales incorrectas.'; errBox.classList.remove('hidden'); }
+            return;
+        }
+        await checkUserSession();
+        await renderProfileView();
+    } catch {
+        if (errBox) { errBox.textContent = 'Error de conexión. Intenta de nuevo.'; errBox.classList.remove('hidden'); }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = "<i class='bx bx-log-in'></i> Iniciar sesión"; }
+    }
+};
+
+window.submitLocalRegister = async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('auth-register-error');
+    const btn = document.getElementById('auth-register-submit');
+    if (errBox) { errBox.classList.add('hidden'); errBox.textContent = ''; }
+    const payload = {
+        nombre: document.getElementById('auth-reg-nombre')?.value.trim() || '',
+        username: document.getElementById('auth-reg-username')?.value.trim() || '',
+        email: document.getElementById('auth-reg-email')?.value.trim() || '',
+        password: document.getElementById('auth-reg-pass')?.value || '',
+        passwordConfirm: document.getElementById('auth-reg-pass2')?.value || ''
+    };
+    if (payload.password !== payload.passwordConfirm) {
+        if (errBox) { errBox.textContent = 'Las contraseñas no coinciden.'; errBox.classList.remove('hidden'); }
+        return;
+    }
+    if (btn) { btn.disabled = true; btn.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Creando cuenta..."; }
+    try {
+        const res = await fetch('/api/v1/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            if (errBox) { errBox.textContent = data.error || 'No se pudo crear la cuenta.'; errBox.classList.remove('hidden'); }
+            return;
+        }
+        await checkUserSession();
+        await renderProfileView();
+    } catch {
+        if (errBox) { errBox.textContent = 'Error de conexión. Intenta de nuevo.'; errBox.classList.remove('hidden'); }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = "<i class='bx bx-user-plus'></i> Crear cuenta"; }
+    }
+};
+
+window.logoutLocalUser = async () => {
+    try {
+        await fetch('/api/v1/auth/logout', { method: 'POST' });
+    } catch {}
+    await checkUserSession();
+    await renderProfileView();
+};
+
 async function renderProfileView() {
     const container = document.getElementById('profile-content');
     container.innerHTML = `<div style="text-align:center; padding:50px;"><p>Cargando perfil...</p></div>`;
@@ -792,13 +886,15 @@ async function renderProfileView() {
         if (user && user.id) {
             // Cargar favoritos
             const favRes = await fetch('/api/v1/favoritos');
-            const favoritos = await favRes.json();
+            const favoritos = favRes.ok ? await favRes.json() : [];
+            const avatar = safeUrl(user.foto_perfil || '/img/logo-circle.png', '/img/logo-circle.png');
 
             container.innerHTML = `
                 <div class="profile-card">
-                    <img src="${user.foto_perfil}" style="width:100px; height:100px; border-radius:50%; border:4px solid var(--accent); margin-bottom:20px;">
-                    <h2 style="font-size:24px; font-weight:800; margin-bottom:5px;">${user.nombre}</h2>
-                    <p style="color:var(--text-sec); margin-bottom:25px;">${user.email}</p>
+                    <img src="${avatar}" alt="${escapeAttr(user.nombre || 'Usuario')}" style="width:100px; height:100px; border-radius:50%; border:4px solid var(--accent); margin-bottom:16px; object-fit:cover;">
+                    <h2 style="font-size:24px; font-weight:800; margin-bottom:4px;">${escapeAttr(user.nombre || 'Usuario Intlax')}</h2>
+                    ${user.username ? `<p style="color:var(--accent); font-size:13px; font-weight:700; margin:0 0 4px 0;">@${escapeAttr(user.username)}</p>` : ''}
+                    <p style="color:var(--text-sec); margin-bottom:22px; font-size:14px;">${escapeAttr(user.email || '')}</p>
                     
                     <div class="profile-stats">
                         <div class="stat-box">
@@ -815,11 +911,11 @@ async function renderProfileView() {
                         <h3 style="font-size:18px; margin-bottom:15px; display:flex; align-items:center; gap:8px;"><i class='bx bxs-bookmark' style="color:var(--accent)"></i> Mis Guardados</h3>
                         <div id="saved-news-list" style="display:flex; flex-direction:column; gap:12px;">
                             ${favoritos.length ? favoritos.map(f => `
-                                <a href="/noticias/${f.slug}" style="text-decoration:none; color:inherit;">
+                                <a href="/noticias/${escapeAttr(f.slug)}" style="text-decoration:none; color:inherit;">
                                     <div style="background:rgba(255,255,255,0.03); padding:10px; border-radius:12px; display:flex; gap:10px; align-items:center;">
-                                        <img src="${f.imageUrl}" style="width:50px; height:50px; border-radius:8px; object-fit:cover;">
+                                        <img src="${safeUrl(f.imageUrl, '/img/placeholder-noticia.jpg')}" style="width:50px; height:50px; border-radius:8px; object-fit:cover;">
                                         <div style="flex:1;">
-                                            <p style="font-size:13px; font-weight:700; line-height:1.2; display:-webkit-box; -webkit-line-clamp:2; overflow:hidden; -webkit-box-orient:vertical;">${f.title}</p>
+                                            <p style="font-size:13px; font-weight:700; line-height:1.2; display:-webkit-box; -webkit-line-clamp:2; overflow:hidden; -webkit-box-orient:vertical;">${escapeAttr(f.title)}</p>
                                         </div>
                                     </div>
                                 </a>
@@ -828,21 +924,77 @@ async function renderProfileView() {
                     </div>
 
                     ${user.rol === 'admin' || user.isAdmin ? `
-                        <a href="/admin.html" class="btn-primary" style="display:block; text-decoration:none; padding:15px; border-radius:12px; font-weight:700; margin-top:20px; background:var(--accent); color:#000;">
+                        <a href="/admin" class="btn-primary" style="display:block; text-decoration:none; padding:15px; border-radius:12px; font-weight:700; margin-top:20px; background:var(--accent); color:#000;">
                             <i class='bx bxs-dashboard'></i> Panel de Control
                         </a>
                     ` : ''}
 
-                    <a href="/auth/logout" class="btn-secondary" style="display:block; text-decoration:none; padding:15px; border-radius:12px; font-weight:700; margin-top:10px;">Cerrar Sesión</a>
+                    <button type="button" onclick="window.logoutLocalUser()" class="btn-secondary" style="display:block; width:100%; border:none; cursor:pointer; padding:15px; border-radius:12px; font-weight:700; margin-top:10px;">Cerrar Sesión</button>
                 </div>
             `;
         } else {
             container.innerHTML = `
-                <div class="login-prompt">
-                    <i class='bx bxs-user-circle' style="font-size:80px; color:#333; margin-bottom:20px;"></i>
-                    <h2 style="font-size:22px; font-weight:800; margin-bottom:10px;">Únete a Intlax</h2>
-                    <p style="color:var(--text-sec); margin-bottom:30px; font-size:15px;">Inicia sesión para comentar, valorar noticias y ganar reputación en la comunidad.</p>
-                    <a href="/auth/google" class="btn-primary" style="display:block; text-decoration:none; padding:18px; border-radius:15px; font-weight:800; font-size:16px;">Iniciar sesión con Google</a>
+                <div class="auth-card">
+                    <div class="auth-card-header">
+                        <i class='bx bxs-user-circle'></i>
+                        <h2>Tu cuenta en Intlax</h2>
+                        <p>Inicia sesión o regístrate para comentar, valorar noticias, guardar favoritos y sumar reputación.</p>
+                    </div>
+
+                    <div class="auth-tabs" role="tablist">
+                        <button type="button" class="auth-tab active" data-tab="login" onclick="window.switchAuthTab('login')">Iniciar sesión</button>
+                        <button type="button" class="auth-tab" data-tab="register" onclick="window.switchAuthTab('register')">Crear cuenta</button>
+                    </div>
+
+                    <form id="auth-login-form" class="auth-form" onsubmit="window.submitLocalLogin(event)">
+                        <div class="auth-field">
+                            <label for="auth-login-id">Correo o usuario</label>
+                            <input type="text" id="auth-login-id" autocomplete="username" placeholder="Ej. correo@ejemplo.com o juan_perez" required>
+                        </div>
+                        <div class="auth-field">
+                            <label for="auth-login-pass">Contraseña</label>
+                            <div class="auth-input-wrap">
+                                <input type="password" id="auth-login-pass" autocomplete="current-password" placeholder="Tu contraseña" required>
+                                <button type="button" class="auth-eye-btn" onclick="window.toggleAuthPassword('auth-login-pass', this)" aria-label="Mostrar u ocultar contraseña"><i class='bx bx-show'></i></button>
+                            </div>
+                        </div>
+                        <div id="auth-login-error" class="auth-error hidden"></div>
+                        <button type="submit" id="auth-login-submit" class="auth-submit-btn"><i class='bx bx-log-in'></i> Iniciar sesión</button>
+                    </form>
+
+                    <form id="auth-register-form" class="auth-form hidden" onsubmit="window.submitLocalRegister(event)">
+                        <div class="auth-field">
+                            <label for="auth-reg-nombre">Nombre completo</label>
+                            <input type="text" id="auth-reg-nombre" autocomplete="name" minlength="2" maxlength="80" placeholder="Ej. Ana López" required>
+                        </div>
+                        <div class="auth-field">
+                            <label for="auth-reg-username">Nombre de usuario</label>
+                            <input type="text" id="auth-reg-username" autocomplete="username" minlength="3" maxlength="30" pattern="[a-zA-Z0-9._-]{3,30}" placeholder="Ej. ana_lopez" required>
+                        </div>
+                        <div class="auth-field">
+                            <label for="auth-reg-email">Correo electrónico</label>
+                            <input type="email" id="auth-reg-email" autocomplete="email" placeholder="tu@correo.com" required>
+                        </div>
+                        <div class="auth-field">
+                            <label for="auth-reg-pass">Contraseña (mínimo 8 caracteres)</label>
+                            <div class="auth-input-wrap">
+                                <input type="password" id="auth-reg-pass" autocomplete="new-password" minlength="8" placeholder="Crea una contraseña segura" required>
+                                <button type="button" class="auth-eye-btn" onclick="window.toggleAuthPassword('auth-reg-pass', this)" aria-label="Mostrar u ocultar contraseña"><i class='bx bx-show'></i></button>
+                            </div>
+                        </div>
+                        <div class="auth-field">
+                            <label for="auth-reg-pass2">Confirmar contraseña</label>
+                            <div class="auth-input-wrap">
+                                <input type="password" id="auth-reg-pass2" autocomplete="new-password" minlength="8" placeholder="Repite tu contraseña" required>
+                                <button type="button" class="auth-eye-btn" onclick="window.toggleAuthPassword('auth-reg-pass2', this)" aria-label="Mostrar u ocultar contraseña"><i class='bx bx-show'></i></button>
+                            </div>
+                        </div>
+                        <div id="auth-register-error" class="auth-error hidden"></div>
+                        <button type="submit" id="auth-register-submit" class="auth-submit-btn"><i class='bx bx-user-plus'></i> Crear cuenta</button>
+                    </form>
+
+                    <div class="auth-divider">o</div>
+                    <a href="/auth/google" class="auth-google-btn"><i class='bx bxl-google' style="font-size:18px; color:var(--accent);"></i> Continuar con Google</a>
                 </div>
             `;
         }
