@@ -376,6 +376,20 @@ async function initDB() {
                 fuente_trafico VARCHAR(50),
                 dispositivo VARCHAR(30),
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS denuncias (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                folio VARCHAR(32) UNIQUE NOT NULL,
+                categoria VARCHAR(80) NOT NULL,
+                municipio VARCHAR(100) NOT NULL,
+                ubicacion VARCHAR(255) DEFAULT '',
+                descripcion TEXT NOT NULL,
+                contacto_opcional VARCHAR(180) DEFAULT '',
+                estado VARCHAR(40) DEFAULT 'Recibida',
+                publica TINYINT(1) DEFAULT 0,
+                nota_admin TEXT,
+                ip_hash VARCHAR(64) DEFAULT '',
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             )`
         ];
         for (const sql of schema) { await pool.execute(sql); }
@@ -480,6 +494,20 @@ async function initDB() {
                 actualizadas INTEGER,
                 errores TEXT,
                 duracion_ms INTEGER,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS denuncias (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                folio TEXT UNIQUE NOT NULL,
+                categoria TEXT NOT NULL,
+                municipio TEXT NOT NULL,
+                ubicacion TEXT DEFAULT '',
+                descripcion TEXT NOT NULL,
+                contacto_opcional TEXT DEFAULT '',
+                estado TEXT DEFAULT 'Recibida',
+                publica INTEGER DEFAULT 0,
+                nota_admin TEXT DEFAULT '',
+                ip_hash TEXT DEFAULT '',
                 fecha DATETIME DEFAULT CURRENT_TIMESTAMP
             );
         `;
@@ -1686,6 +1714,170 @@ app.get('/api/v1/user-status', (req, res) => {
     if (!req.user) return res.json({});
     const adminEmail = process.env.ADMIN_EMAIL || 'brayanrodrigolabastidasilva@gmail.com';
     res.json({ ...req.user, isAdmin: (req.user.rol === 'admin' || req.user.email === adminEmail) });
+});
+
+// --- BUZÓN DE DENUNCIAS CIUDADANAS (100% ANÓNIMO) ---
+const DENUNCIA_CATEGORIAS = new Set([
+    'Seguridad',
+    'Baches / Vialidad',
+    'Alumbrado',
+    'Agua / Drenaje',
+    'Servicios Públicos',
+    'Corrupción / Abuso',
+    'Otro'
+]);
+const DENUNCIA_ESTADOS = new Set([
+    'Recibida',
+    'En revisión',
+    'Publicada',
+    'Resuelta',
+    'Descartada'
+]);
+
+function generateDenunciaFolio() {
+    const year = new Date().getFullYear();
+    const num = Math.floor(1000 + Math.random() * 9000);
+    const tail = crypto.randomBytes(1).toString('hex').toUpperCase();
+    return `DEN-${year}-${num}${tail}`;
+}
+
+app.post('/api/v1/denuncias', createRateLimiter(15 * 60 * 1000, 6), async (req, res) => {
+    try {
+        const body = req.body || {};
+        // Honeypot silencioso contra bots
+        if (body.website && String(body.website).trim() !== '') {
+            return res.json({ ok: true, folio: generateDenunciaFolio(), estado: 'Recibida' });
+        }
+
+        const categoria = String(body.categoria || '').trim();
+        const municipio = String(body.municipio || '').trim().slice(0, 100);
+        const ubicacion = String(body.ubicacion || '').trim().slice(0, 255);
+        const descripcion = String(body.descripcion || '').trim();
+        const contacto_opcional = String(body.contacto_opcional || '').trim().slice(0, 180);
+
+        if (!DENUNCIA_CATEGORIAS.has(categoria)) {
+            return res.status(400).json({ error: 'Selecciona una categoría válida.' });
+        }
+        if (!municipio) {
+            return res.status(400).json({ error: 'Selecciona el municipio.' });
+        }
+        if (descripcion.length < 20) {
+            return res.status(400).json({ error: 'Describe la denuncia con al menos 20 caracteres.' });
+        }
+        if (descripcion.length > 2000) {
+            return res.status(400).json({ error: 'La descripción no puede superar 2,000 caracteres.' });
+        }
+
+        const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+        const ip = String(rawIp).split(',')[0].trim();
+        const ip_hash = ip ? crypto.createHash('sha256').update(`${ip}|intlax-denuncias`).digest('hex').slice(0, 32) : '';
+        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+        let folio = generateDenunciaFolio();
+        for (let i = 0; i < 4; i++) {
+            const exists = await dbQuery.get('SELECT id FROM denuncias WHERE folio = ? LIMIT 1', [folio]);
+            if (!exists) break;
+            folio = generateDenunciaFolio();
+        }
+
+        await dbQuery.execute(
+            `INSERT INTO denuncias (folio, categoria, municipio, ubicacion, descripcion, contacto_opcional, estado, publica, nota_admin, ip_hash, fecha)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [folio, categoria, municipio, ubicacion, descripcion, contacto_opcional, 'Recibida', 0, '', ip_hash, now]
+        );
+
+        res.json({ ok: true, folio, estado: 'Recibida', fecha: now });
+    } catch (err) {
+        console.error('Error creando denuncia anónima:', err);
+        res.status(500).json({ error: 'No se pudo registrar tu denuncia. Intenta de nuevo.' });
+    }
+});
+
+app.get('/api/v1/denuncias/publicas', async (req, res) => {
+    try {
+        const rows = await dbQuery.all(
+            `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, nota_admin, fecha
+             FROM denuncias
+             WHERE publica = 1
+             ORDER BY fecha DESC
+             LIMIT 30`
+        );
+        res.json({ denuncias: rows || [] });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/v1/denuncias/folio/:folio', createRateLimiter(60 * 1000, 20), async (req, res) => {
+    try {
+        const folio = String(req.params.folio || '').trim().toUpperCase();
+        if (!/^DEN-\d{4}-[A-Z0-9]{4,8}$/.test(folio)) {
+            return res.status(400).json({ error: 'Formato de folio inválido (ejemplo: DEN-2026-1234A).' });
+        }
+        const row = await dbQuery.get(
+            `SELECT folio, categoria, municipio, ubicacion, descripcion, estado, publica, nota_admin, fecha
+             FROM denuncias
+             WHERE folio = ?
+             LIMIT 1`,
+            [folio]
+        );
+        if (!row) {
+            return res.status(404).json({ error: 'No se encontró ninguna denuncia con ese folio.' });
+        }
+        res.json({ ok: true, denuncia: row });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/v1/admin/denuncias', isAdmin, async (req, res) => {
+    try {
+        const rows = await dbQuery.all(
+            `SELECT id, folio, categoria, municipio, ubicacion, descripcion, contacto_opcional, estado, publica, nota_admin, fecha
+             FROM denuncias
+             ORDER BY fecha DESC
+             LIMIT 200`
+        );
+        res.json({ ok: true, denuncias: rows || [] });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.patch('/api/v1/admin/denuncias/:id', isAdmin, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ error: 'ID inválido.' });
+        }
+        const body = req.body || {};
+        const estado = String(body.estado || 'Recibida').trim();
+        if (!DENUNCIA_ESTADOS.has(estado)) {
+            return res.status(400).json({ error: 'Estado inválido.' });
+        }
+        const publica = body.publica ? 1 : 0;
+        const nota_admin = String(body.nota_admin || '').trim().slice(0, 1000);
+        await dbQuery.execute(
+            `UPDATE denuncias SET estado = ?, publica = ?, nota_admin = ? WHERE id = ?`,
+            [estado, publica, nota_admin, id]
+        );
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.delete('/api/v1/admin/denuncias/:id', isAdmin, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ error: 'ID inválido.' });
+        }
+        await dbQuery.execute('DELETE FROM denuncias WHERE id = ?', [id]);
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
 // Auth Routes

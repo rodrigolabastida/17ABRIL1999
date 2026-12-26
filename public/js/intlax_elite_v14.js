@@ -1530,3 +1530,137 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight') window.stepImageLightbox(1);
 });
 
+// --- Buzón de Denuncias Ciudadanas (100% Anónimo) ---
+window.switchDenunciaTab = (tab) => {
+    document.querySelectorAll('.denuncia-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    ['enviar', 'seguir', 'publicas'].forEach(id => {
+        const panel = document.getElementById(`denuncia-panel-${id}`);
+        if (panel) panel.classList.toggle('hidden', id !== tab);
+    });
+    if (tab === 'publicas') window.loadPublicDenuncias();
+};
+
+window.submitDenunciaAnonima = async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('den-form-error');
+    const btn = document.getElementById('den-submit-btn');
+    if (errBox) { errBox.classList.add('hidden'); errBox.textContent = ''; }
+
+    const payload = {
+        categoria: document.getElementById('den-categoria').value,
+        municipio: document.getElementById('den-municipio').value,
+        ubicacion: document.getElementById('den-ubicacion').value.trim(),
+        descripcion: document.getElementById('den-descripcion').value.trim(),
+        contacto_opcional: document.getElementById('den-contacto').value.trim(),
+        website: document.getElementById('den-website').value
+    };
+
+    if (payload.descripcion.length < 20) {
+        if (errBox) {
+            errBox.textContent = 'Por favor describe los hechos con al menos 20 caracteres.';
+            errBox.classList.remove('hidden');
+        }
+        return;
+    }
+
+    if (btn) { btn.disabled = true; btn.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Enviando..."; }
+    try {
+        const res = await fetch('/api/v1/denuncias', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            if (errBox) {
+                errBox.textContent = data.error || 'No se pudo enviar la denuncia.';
+                errBox.classList.remove('hidden');
+            }
+            return;
+        }
+        document.getElementById('den-folio-code').textContent = data.folio;
+        document.getElementById('denuncia-form').classList.add('hidden');
+        document.getElementById('den-folio-result').classList.remove('hidden');
+    } catch (err) {
+        if (errBox) {
+            errBox.textContent = 'Error de conexión. Intenta nuevamente.';
+            errBox.classList.remove('hidden');
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = "<i class='bx bx-send'></i> Enviar denuncia anónima"; }
+    }
+};
+
+window.copyDenunciaFolio = () => {
+    const code = document.getElementById('den-folio-code')?.textContent || '';
+    if (!code) return;
+    navigator.clipboard?.writeText(code).then(() => alert(`Folio ${code} copiado.`));
+};
+
+window.resetDenunciaForm = () => {
+    const form = document.getElementById('denuncia-form');
+    if (form) { form.reset(); form.classList.remove('hidden'); }
+    const count = document.getElementById('den-char-count');
+    if (count) count.textContent = '0 / 2000';
+    document.getElementById('den-folio-result')?.classList.add('hidden');
+};
+
+function renderDenunciaCard(d, showFolio = true) {
+    const statusClass = `denuncia-status-${String(d.estado || 'Recibida').split(' ')[0]}`;
+    const fechaTxt = d.fecha ? new Date(d.fecha).toLocaleDateString('es-MX', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    return `
+        <article class="denuncia-card">
+            <div class="denuncia-card-top">
+                <span class="denuncia-cat">${escapeAttr(d.categoria)} · ${escapeAttr(d.municipio)}</span>
+                <span class="denuncia-status-badge ${statusClass}">${escapeAttr(d.estado || 'Recibida')}</span>
+            </div>
+            <div class="denuncia-card-meta">
+                ${showFolio && d.folio ? `<strong>${escapeAttr(d.folio)}</strong> · ` : ''}
+                ${d.ubicacion ? `${escapeAttr(d.ubicacion)} · ` : ''}
+                ${escapeAttr(fechaTxt)}
+            </div>
+            <div class="denuncia-card-desc">${escapeAttr(d.descripcion)}</div>
+            ${d.nota_admin ? `<div class="denuncia-admin-reply"><strong>Respuesta Redacción Intlax:</strong> ${escapeAttr(d.nota_admin)}</div>` : ''}
+        </article>
+    `;
+}
+
+window.buscarDenunciaFolio = async (e) => {
+    e.preventDefault();
+    const folio = (document.getElementById('den-folio-input')?.value || '').trim().toUpperCase();
+    const box = document.getElementById('den-track-result');
+    if (!box) return;
+    box.innerHTML = `<p style="color:#8E8E93; text-align:center; padding:14px;">Consultando folio...</p>`;
+    try {
+        const res = await fetch(`/api/v1/denuncias/folio/${encodeURIComponent(folio)}`);
+        const data = await res.json();
+        if (!res.ok) {
+            box.innerHTML = `<div class="denuncia-error">${escapeAttr(data.error || 'No se encontró el folio.')}</div>`;
+            return;
+        }
+        box.innerHTML = renderDenunciaCard(data.denuncia, true);
+    } catch {
+        box.innerHTML = `<div class="denuncia-error">Error de conexión al consultar el folio.</div>`;
+    }
+};
+
+window.loadPublicDenuncias = async () => {
+    const list = document.getElementById('den-publicas-list');
+    if (!list) return;
+    list.innerHTML = `<p style="color:#8E8E93; text-align:center; padding:20px;">Cargando reportes...</p>`;
+    try {
+        const res = await fetch('/api/v1/denuncias/publicas');
+        const data = await res.json();
+        const items = data.denuncias || [];
+        if (!items.length) {
+            list.innerHTML = `<p style="color:#8E8E93; text-align:center; padding:24px;">Aún no hay reportes publicados. ¡Puedes ser el primero en enviar una denuncia anónima!</p>`;
+            return;
+        }
+        list.innerHTML = items.map(d => renderDenunciaCard(d, false)).join('');
+    } catch {
+        list.innerHTML = `<div class="denuncia-error">No se pudieron cargar las denuncias publicadas.</div>`;
+    }
+};
+

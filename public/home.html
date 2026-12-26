@@ -68,7 +68,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=6.9.0" rel="stylesheet">
+    <link href="/css/style.css?v=7.0.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -307,14 +307,115 @@
             </div>
         </section>
 
-        <!-- Vista de Denuncias (Nuevo) -->
+        <!-- Vista de Denuncias Ciudadanas (100% Anónimo) -->
         <section id="denuncias-view" class="hidden">
-            <div class="section-placeholder" style="text-align:center; padding:60px 20px; color:#fff;">
-                <i class='bx bx-error-circle' style="font-size:80px; color:var(--accent); margin-bottom:20px;"></i>
-                <h2 style="font-size:24px; font-weight:800; margin-bottom:12px;">Buzón de Denuncias</h2>
-                <p style="color:var(--text-sec); font-size:16px; max-width:300px; margin:0 auto;">Próximamente: Podrás reportar incidentes, baches, fallas de luz y más directamente a las autoridades.</p>
-                <div style="margin-top:30px; display:inline-block; padding:12px 24px; border:1px solid #333; border-radius:30px; font-size:14px; font-weight:700; color:#666;">
-                    v6.3.0
+            <div class="denuncias-shell">
+                <div class="denuncias-header">
+                    <div class="denuncias-icon-badge"><i class='bx bx-shield-quarter'></i></div>
+                    <h2>Buzón de Denuncias</h2>
+                    <p>Reporta inseguridad, baches, fallas de alumbrado, agua o abusos en Tlaxcala de forma <strong>100% anónima</strong>.</p>
+                </div>
+
+                <div class="denuncias-privacy-note">
+                    <i class='bx bx-lock-alt'></i>
+                    <span>No pedimos tu nombre, cuenta ni correo. Tu denuncia se revisa antes de publicarse y recibirás un <strong>folio</strong> para darle seguimiento.</span>
+                </div>
+
+                <div class="denuncias-tabs" role="tablist">
+                    <button type="button" class="denuncia-tab active" data-tab="enviar" onclick="window.switchDenunciaTab('enviar')">Enviar denuncia</button>
+                    <button type="button" class="denuncia-tab" data-tab="seguir" onclick="window.switchDenunciaTab('seguir')">Seguir folio</button>
+                    <button type="button" class="denuncia-tab" data-tab="publicas" onclick="window.switchDenunciaTab('publicas')">Publicadas</button>
+                </div>
+
+                <!-- Tab 1: Enviar denuncia anónima -->
+                <div id="denuncia-panel-enviar" class="denuncia-panel">
+                    <form id="denuncia-form" class="denuncia-form" onsubmit="window.submitDenunciaAnonima(event)">
+                        <div class="denuncia-row">
+                            <div class="denuncia-field">
+                                <label for="den-categoria">Categoría *</label>
+                                <select id="den-categoria" required>
+                                    <option value="Seguridad">Seguridad</option>
+                                    <option value="Baches / Vialidad">Baches / Vialidad</option>
+                                    <option value="Alumbrado">Alumbrado público</option>
+                                    <option value="Agua / Drenaje">Agua / Drenaje</option>
+                                    <option value="Servicios Públicos">Servicios públicos</option>
+                                    <option value="Corrupción / Abuso">Corrupción / Abuso</option>
+                                    <option value="Otro">Otro</option>
+                                </select>
+                            </div>
+                            <div class="denuncia-field">
+                                <label for="den-municipio">Municipio *</label>
+                                <select id="den-municipio" required>
+                                    <option value="Calpulalpan">Calpulalpan</option>
+                                    <option value="Tlaxcala">Tlaxcala</option>
+                                    <option value="Apizaco">Apizaco</option>
+                                    <option value="Huamantla">Huamantla</option>
+                                    <option value="Chiautempan">Chiautempan</option>
+                                    <option value="Zacatelco">Zacatelco</option>
+                                    <option value="San Pablo del Monte">San Pablo del Monte</option>
+                                    <option value="Tlaxco">Tlaxco</option>
+                                    <option value="Sanctórum">Sanctórum</option>
+                                    <option value="Benito Juárez">Benito Juárez</option>
+                                    <option value="Nanacamilpa">Nanacamilpa</option>
+                                    <option value="Españita">Españita</option>
+                                    <option value="Otro municipio">Otro municipio</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="denuncia-field">
+                            <label for="den-ubicacion">Calle, colonia o referencia (opcional)</label>
+                            <input type="text" id="den-ubicacion" maxlength="255" placeholder="Ej. Av. Juárez esq. 5 de Mayo, Centro">
+                        </div>
+
+                        <div class="denuncia-field">
+                            <label for="den-descripcion">Describe qué pasó * <span id="den-char-count" class="den-counter">0 / 2000</span></label>
+                            <textarea id="den-descripcion" rows="5" minlength="20" maxlength="2000" required oninput="document.getElementById('den-char-count').textContent = this.value.length + ' / 2000'" placeholder="Cuenta brevemente los hechos, fecha/hora aproximada y cualquier detalle útil..."></textarea>
+                        </div>
+
+                        <div class="denuncia-field">
+                            <label for="den-contacto">Contacto opcional (privado — solo lo ve redacción)</label>
+                            <input type="text" id="den-contacto" maxlength="180" placeholder="Opcional: WhatsApp o correo si deseas que te contactemos">
+                        </div>
+
+                        <!-- Honeypot anti-bots -->
+                        <div style="position:absolute; left:-9999px; opacity:0; pointer-events:none;" aria-hidden="true">
+                            <input type="text" id="den-website" tabindex="-1" autocomplete="off">
+                        </div>
+
+                        <div id="den-form-error" class="denuncia-error hidden"></div>
+
+                        <button type="submit" id="den-submit-btn" class="denuncia-submit-btn">
+                            <i class='bx bx-send'></i> Enviar denuncia anónima
+                        </button>
+                    </form>
+
+                    <div id="den-folio-result" class="denuncia-folio-card hidden">
+                        <i class='bx bxs-check-circle'></i>
+                        <h3>Denuncia recibida de forma anónima</h3>
+                        <p>Guarda este folio para consultar el avance:</p>
+                        <div class="denuncia-folio-box">
+                            <span id="den-folio-code">DEN-2026-0000</span>
+                            <button type="button" onclick="window.copyDenunciaFolio()"><i class='bx bx-copy'></i> Copiar</button>
+                        </div>
+                        <button type="button" class="denuncia-secondary-btn" onclick="window.resetDenunciaForm()">Enviar otra denuncia</button>
+                    </div>
+                </div>
+
+                <!-- Tab 2: Seguir folio -->
+                <div id="denuncia-panel-seguir" class="denuncia-panel hidden">
+                    <form class="denuncia-track-form" onsubmit="window.buscarDenunciaFolio(event)">
+                        <input type="text" id="den-folio-input" placeholder="Ej. DEN-2026-1234A" maxlength="20" required>
+                        <button type="submit"><i class='bx bx-search'></i> Consultar</button>
+                    </form>
+                    <div id="den-track-result" class="denuncia-track-result"></div>
+                </div>
+
+                <!-- Tab 3: Denuncias publicadas -->
+                <div id="denuncia-panel-publicas" class="denuncia-panel hidden">
+                    <div id="den-publicas-list" class="denuncia-publicas-list">
+                        <p style="color:#8E8E93; text-align:center; padding:24px;">Cargando reportes...</p>
+                    </div>
                 </div>
             </div>
         </section>
@@ -438,6 +539,6 @@
         </figure>
     </div>
 
-    <script src="/js/intlax_elite_v14.js?v=6.9.0"></script>
+    <script src="/js/intlax_elite_v14.js?v=7.0.0"></script>
 </body>
 </html>

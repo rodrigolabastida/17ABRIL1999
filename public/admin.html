@@ -518,6 +518,25 @@
                     </table>
                 </div>
             </div>
+            <div class="section">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                    <h2 class="section-title" style="margin:0;"><i class='bx bx-shield-quarter' style="color: var(--accent);"></i> BUZÓN DE DENUNCIAS ANÓNIMAS</h2>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <select id="denuncias-filter" onchange="loadAdminDenuncias()" style="background:#1a1a1c; color:#fff; border:1px solid #333; border-radius:8px; padding:6px 10px; font-size:12px;">
+                            <option value="TODAS">Todas</option>
+                            <option value="Recibida">Recibidas</option>
+                            <option value="En revisión">En revisión</option>
+                            <option value="Publicada">Publicadas</option>
+                            <option value="Resuelta">Resueltas</option>
+                            <option value="Descartada">Descartadas</option>
+                        </select>
+                        <button class="btn btn-small" onclick="loadAdminDenuncias()"><i class='bx bx-refresh'></i> Actualizar</button>
+                    </div>
+                </div>
+                <div id="admin-denuncias-list" style="display:flex; flex-direction:column; gap:12px;">
+                    <p style="color:#666; font-size:13px;">Cargando denuncias...</p>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -884,9 +903,85 @@
             }
         }
 
+        function escDen(s) {
+            return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        async function loadAdminDenuncias() {
+            const box = document.getElementById('admin-denuncias-list');
+            if (!box) return;
+            const filter = document.getElementById('denuncias-filter')?.value || 'TODAS';
+            try {
+                const res = await fetch('/api/v1/admin/denuncias');
+                if (!res.ok) {
+                    box.innerHTML = '<p style="color:#ef4444; font-size:13px;">Error cargando denuncias.</p>';
+                    return;
+                }
+                const data = await res.json();
+                const all = data.denuncias || [];
+                const items = filter === 'TODAS' ? all : all.filter(d => d.estado === filter);
+                if (!items.length) {
+                    box.innerHTML = '<p style="color:#666; font-size:13px; text-align:center; padding:18px;">No hay denuncias en esta vista.</p>';
+                    return;
+                }
+                box.innerHTML = items.map(d => `
+                    <div style="background:#18181b; border:1px solid #2c2c2e; border-radius:12px; padding:14px;">
+                        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                            <div>
+                                <strong style="color:var(--accent); font-size:13px;">${escDen(d.folio)}</strong>
+                                <span style="color:#aaa; font-size:12px;"> · ${escDen(d.categoria)} · ${escDen(d.municipio)}</span>
+                                ${d.ubicacion ? `<span style="color:#777; font-size:12px;"> (${escDen(d.ubicacion)})</span>` : ''}
+                            </div>
+                            <span style="color:#777; font-size:11px;">${new Date(d.fecha).toLocaleString('es-MX')}</span>
+                        </div>
+                        <p style="color:#e5e5ea; font-size:13px; line-height:1.5; white-space:pre-wrap; margin:0 0 10px 0;">${escDen(d.descripcion)}</p>
+                        ${d.contacto_opcional ? `<div style="font-size:12px; color:#86efac; margin-bottom:10px;"><i class='bx bx-lock-open-alt'></i> Contacto privado: <strong>${escDen(d.contacto_opcional)}</strong></div>` : ''}
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                            <select id="den-est-${d.id}" style="background:#0e0e10; color:#fff; border:1px solid #333; border-radius:8px; padding:6px 10px; font-size:12px;">
+                                ${['Recibida', 'En revisión', 'Publicada', 'Resuelta', 'Descartada'].map(st => `<option value="${st}" ${d.estado === st ? 'selected' : ''}>${st}</option>`).join('')}
+                            </select>
+                            <label style="font-size:12px; color:#d1d1d6; display:flex; align-items:center; gap:5px; cursor:pointer;">
+                                <input type="checkbox" id="den-pub-${d.id}" ${d.publica ? 'checked' : ''}> Visible públicamente
+                            </label>
+                            <input type="text" id="den-nota-${d.id}" value="${escDen(d.nota_admin || '')}" placeholder="Respuesta / nota para seguimiento de folio" style="flex:1; min-width:200px; background:#0e0e10; color:#fff; border:1px solid #333; border-radius:8px; padding:6px 10px; font-size:12px;">
+                            <button class="btn btn-small" onclick="saveAdminDenuncia(${d.id})" style="background:#22c55e; color:#000;"><i class='bx bx-save'></i> Guardar</button>
+                            <button class="btn-delete" onclick="deleteAdminDenuncia(${d.id})"><i class='bx bxs-trash'></i></button>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (e) {
+                box.innerHTML = '<p style="color:#ef4444; font-size:13px;">Error de conexión.</p>';
+            }
+        }
+
+        async function saveAdminDenuncia(id) {
+            const estado = document.getElementById(`den-est-${id}`).value;
+            const publica = document.getElementById(`den-pub-${id}`).checked;
+            const nota_admin = document.getElementById(`den-nota-${id}`).value;
+            const res = await fetch(`/api/v1/admin/denuncias/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ estado, publica, nota_admin })
+            });
+            if (res.ok) {
+                alert('Denuncia actualizada.');
+                loadAdminDenuncias();
+            } else {
+                alert('Error al actualizar la denuncia.');
+            }
+        }
+
+        async function deleteAdminDenuncia(id) {
+            if (!confirm('¿Eliminar permanentemente esta denuncia?')) return;
+            const res = await fetch(`/api/v1/admin/denuncias/${id}`, { method: 'DELETE' });
+            if (res.ok) loadAdminDenuncias();
+            else alert('No se pudo eliminar.');
+        }
+
         // Llamar a gráficas tras el primer init
         setTimeout(initCharts, 1000);
         setTimeout(loadAnalytics, 600);
+        setTimeout(loadAdminDenuncias, 800);
         setInterval(loadAnalytics, 30000);
 
         init();
