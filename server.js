@@ -1029,29 +1029,50 @@ app.get('/api/v1/feed', async (req, res) => {
         let query = '';
         
         if (dbType === 'mariadb') {
+            // Jerarquía equilibrada: prioridad a la frescura (base 160 + fecha_publicacion)
+            // combinada con popularidad logarítmica para que una nota nueva con 0 vistas
+            // siempre aparezca arriba sin que una nota vieja viral la oculte.
             query = `
                 SELECT *, 
                 (
-                    (vistas + 
-                    (5 * LEAST((SELECT COUNT(*) FROM comentarios WHERE noticia_id = noticias.id), 20)) + 
-                    (10 * votos_positivos_count)) *
-                    multiplicador_categoria *
-                    IF(municipio_tag = ?, 2.0, IF(municipio_tag != 'OTRO', 1.2, 0.5))
-                ) / 
-                POW((TIMESTAMPDIFF(HOUR, fecha_captura, NOW()) + 2), 1.8) as ranking_final
+                    160
+                    + (LOG10(1 + GREATEST(COALESCE(vistas, 0), 0)) * 45)
+                    + (LEAST((SELECT COUNT(*) FROM comentarios WHERE noticia_id = noticias.id), 20) * 8)
+                    + (COALESCE(votos_positivos_count, 0) * 10)
+                )
+                * COALESCE(multiplicador_categoria, 1.0)
+                * IF(municipio_tag = ?, 1.35, 1.0)
+                / POW((GREATEST(TIMESTAMPDIFF(HOUR, COALESCE(fecha_publicacion, fecha_captura), NOW()), 0) + 6), 1.25) as ranking_final
                 FROM noticias 
-                ORDER BY (imageUrl NOT LIKE '%placeholder%') DESC, ranking_final DESC 
+                ORDER BY (imageUrl NOT LIKE '%placeholder%') DESC, ranking_final DESC, COALESCE(fecha_publicacion, fecha_captura) DESC 
                 LIMIT 100
             `;
         } else {
-            query = `SELECT *, (imageUrl NOT LIKE '%placeholder%') as has_img FROM noticias ORDER BY has_img DESC, fecha_captura DESC LIMIT 100`;
+            query = `SELECT *, (imageUrl NOT LIKE '%placeholder%') as has_img FROM noticias ORDER BY has_img DESC, COALESCE(fecha_publicacion, fecha_captura) DESC LIMIT 100`;
         }
         
         const params = dbType === 'mariadb' ? [userMunicipio] : [];
-        const rows = await dbQuery.all(query, params);
+        let rows = await dbQuery.all(query, params);
+        // En SQLite aplicamos la misma jerarquía equilibrada (frescura + popularidad logarítmica) en JS
+        if (dbType !== 'mariadb' && Array.isArray(rows) && rows.length > 1) {
+            const nowMs = Date.now();
+            rows.sort((a, b) => {
+                const aImg = !String(a.imageUrl || '').includes('placeholder') ? 1 : 0;
+                const bImg = !String(b.imageUrl || '').includes('placeholder') ? 1 : 0;
+                if (aImg !== bImg) return bImg - aImg;
+                const score = (n) => {
+                    const pubMs = Date.parse(n.fecha_publicacion || n.fecha_captura || 0) || nowMs;
+                    const hrs = Math.max(0, (nowMs - pubMs) / 3600000);
+                    const base = 160 + Math.log10(1 + Math.max(0, Number(n.vistas || 0))) * 45 + Math.max(0, Number(n.votos_positivos_count || 0)) * 10;
+                    const mul = Number(n.multiplicador_categoria || 1.0) * (n.municipio_tag === userMunicipio && userMunicipio !== 'OTRO' ? 1.35 : 1.0);
+                    return (base * mul) / Math.pow(hrs + 6, 1.25);
+                };
+                return score(b) - score(a);
+            });
+        }
         const formatted = rows.map(formatearFront);
         const mostViewedRows = await dbQuery.all(
-            `SELECT * FROM noticias ORDER BY vistas DESC, fecha_publicacion DESC LIMIT 6`
+            `SELECT * FROM noticias ORDER BY vistas DESC, COALESCE(fecha_publicacion, fecha_captura) DESC LIMIT 6`
         );
         const loMasVisto = (mostViewedRows || []).map(formatearFront);
         
@@ -2094,7 +2115,7 @@ async function getArticlesByCategory(catKey) {
         params.push(term, term, term);
     });
     const rows = await dbQuery.all(
-        `SELECT * FROM noticias WHERE ${likeClauses} ORDER BY fecha_captura DESC LIMIT 50`,
+        `SELECT * FROM noticias WHERE ${likeClauses} ORDER BY COALESCE(fecha_publicacion, fecha_captura) DESC LIMIT 50`,
         params
     );
     return rows || [];

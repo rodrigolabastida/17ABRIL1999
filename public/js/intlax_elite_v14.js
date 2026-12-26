@@ -61,17 +61,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     localStorage.removeItem('intlax_loc_pref'); // Limpieza de rastro de versiones viejas
     initCookieConsent();
     
-    // El Router toma el control total si estamos en una noticia
-    const isArticle = await handleRouting();
-    if (isArticle) {
-        console.log('⏹️ Modo Artículo: Deteniendo carga de feed principal.');
+    setupBottomNav();
+    
+    // El Router toma el control si estamos en una noticia, categoría o municipio
+    const isRouteHandled = await handleRouting();
+    if (isRouteHandled) {
+        console.log('⏹️ Modo Ruta Dedicada: Deteniendo carga de feed principal.');
         checkUserSession(); // Solo cargamos sesión para comentarios
         return; 
     }
 
-    // Si no es artículo, flujo normal de portada
+    // Si no es ruta dedicada, flujo normal de portada
     fetchNews(); // Carga inmediata de noticias generales
-    setupBottomNav();
     checkUserSession();
     setupDragScroll();
     setupGeoButton(); // Nueva función para el botón manual
@@ -1225,6 +1226,23 @@ async function renderMunicipalities() {
     }
 }
 
+function activateSearchView(activeCategorySlug = '') {
+    ['home-view', 'foros-view', 'profile-view', 'denuncias-view'].forEach(id => {
+        document.getElementById(id)?.classList.add('hidden');
+    });
+    document.getElementById('search-view')?.classList.remove('hidden');
+    ['nav-home', 'nav-foros', 'nav-profile', 'nav-denuncias'].forEach(id => {
+        document.getElementById(id)?.classList.remove('active');
+    });
+    document.getElementById('nav-search')?.classList.add('active');
+    if (activeCategorySlug) {
+        document.querySelectorAll('.category-pill').forEach(pill => {
+            const href = pill.getAttribute('href') || '';
+            pill.classList.toggle('active', href.endsWith(`/categoria/${activeCategorySlug}`));
+        });
+    }
+}
+
 async function loadCategoria(slug) {
     const preloader = document.getElementById('preloader');
     if (preloader) preloader.classList.remove('preloader-hidden');
@@ -1235,8 +1253,7 @@ async function loadCategoria(slug) {
             return;
         }
         const data = await res.json();
-        const searchBtn = document.getElementById('nav-search');
-        if (searchBtn) searchBtn.click();
+        activateSearchView(slug);
         renderCategoriaView(data.categoria, data.descripcion, data.articulos || []);
         if (preloader) preloader.classList.add('preloader-hidden');
     } catch (e) {
@@ -1260,6 +1277,10 @@ function renderCategoriaView(catName, catDesc, articles) {
 
     if (articles && articles.length > 0) {
         articles.forEach((noticia, index) => {
+            const fechaRaw = noticia.date || noticia.fecha_publicacion;
+            const fechaTxt = fechaRaw ? new Date(fechaRaw).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+            const viewsNum = Number(noticia.views || noticia.vistas || 0);
+            const viewsTxt = viewsNum >= 1000 ? `${(viewsNum / 1000).toFixed(1)}K` : `${viewsNum}`;
             html += `
                 <a href="/noticias/${noticia.slug}" class="news-card-link" style="text-decoration:none; color:inherit;">
                     <article class="news-card" data-id="${noticia.id}" style="animation-delay: ${index * 0.05}s">
@@ -1269,7 +1290,8 @@ function renderCategoriaView(catName, catDesc, articles) {
                             <div class="news-bottom">
                                 <div class="news-meta">
                                     <span style="color:var(--accent); font-weight:700;">${noticia.source || noticia.fuente || 'Intlax'}</span>
-                                    <span>• ${((noticia.views || noticia.vistas || 0)/1000).toFixed(1)}K lecturas</span>
+                                    ${fechaTxt ? `<span>• ${escapeAttr(fechaTxt)}</span>` : ''}
+                                    <span>• ${viewsTxt} vistas</span>
                                 </div>
                             </div>
                         </div>
@@ -1297,11 +1319,7 @@ async function loadMunicipio(name) {
     try {
         const res = await fetch(`/api/v1/municipio/${encodeURIComponent(name)}`);
         const articles = await res.json();
-        
-        // Cambiar vista a Search
-        const searchBtn = document.getElementById('nav-search');
-        if(searchBtn) searchBtn.click(); // Esto usa la lógica de showView('search')
-        
+        activateSearchView();
         renderMunicipioView(name, articles);
         
         if(preloader) preloader.classList.add('preloader-hidden');
