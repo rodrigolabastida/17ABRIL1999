@@ -71,7 +71,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=7.5.0" rel="stylesheet">
+    <link href="/css/style.css?v=7.6.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -109,13 +109,13 @@
             <a href="#denuncias" onclick="event.preventDefault(); document.getElementById('nav-denuncias')?.click();">Denuncias</a>
         </nav>
         <div class="top-bar-icons">
-            <div class="notification-icon" role="button" tabindex="0" aria-label="Notificaciones">
+            <div id="notification-bell-btn" class="notification-icon" role="button" tabindex="0" aria-label="Notificaciones" onclick="window.toggleNotificationsPanel(event)">
                 <i class='bx bxs-bell'></i>
-                <span class="badge">2</span>
+                <span id="notif-badge" class="badge hidden"></span>
             </div>
             <div id="user-auth-container">
                 <!-- Inyectado por JS: Avatar o Botón Login -->
-                <i class='bx bxs-user-circle' role="button" tabindex="0" aria-label="Iniciar sesión con Google" style="font-size: 32px; color: var(--text-sec);" onclick="location.href='/auth/google'"></i>
+                <i class='bx bxs-user-circle' role="button" tabindex="0" aria-label="Iniciar sesión o registrarse" style="font-size: 32px; color: var(--text-sec); cursor:pointer;" onclick="document.getElementById('nav-profile')?.click()"></i>
             </div>
         </div>
     </header>
@@ -573,6 +573,25 @@
         <div id="intlax-floating-tv-body" class="floating-tv-body"></div>
     </div>
 
-    <script src="/js/intlax_elite_v14.js?v=7.5.0"></script>
+    <!-- Panel de Notificaciones y Alertas Push -->
+    <div id="notif-backdrop" class="notif-backdrop hidden" onclick="window.closeNotificationsPanel()"></div>
+    <aside id="intlax-notif-panel" class="intlax-notif-panel hidden" role="dialog" aria-label="Notificaciones de Intlax">
+        <div class="notif-panel-header">
+            <h3><i class='bx bxs-bell-ring'></i> Notificaciones</h3>
+            <button type="button" class="notif-close-btn" onclick="window.closeNotificationsPanel()" aria-label="Cerrar notificaciones">&times;</button>
+        </div>
+        <div class="notif-push-box">
+            <p class="notif-push-desc">Recibe alertas de última hora de Tlaxcala incluso con el navegador cerrado.</p>
+            <button type="button" id="notif-push-toggle-btn" class="notif-push-btn" onclick="window.togglePushSubscription()">
+                <i class='bx bx-bell-plus'></i> Activar notificaciones
+            </button>
+            <p id="notif-push-status" class="notif-push-status"></p>
+        </div>
+        <div id="notif-list" class="notif-list">
+            <p style="color:#8E8E93; font-size:13px; text-align:center; padding:18px;">Cargando noticias recientes...</p>
+        </div>
+    </aside>
+
+    <script src="/js/intlax_elite_v14.js?v=7.6.0"></script>
 </body>
 </html>

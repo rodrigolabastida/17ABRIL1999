@@ -62,6 +62,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initCookieConsent();
     
     setupBottomNav();
+    initNotificationsSystem();
     
     // El Router toma el control si estamos en una noticia, categoría o municipio
     const isRouteHandled = await handleRouting();
@@ -2042,3 +2043,202 @@ window.loadPublicDenuncias = async (categoria) => {
         list.innerHTML = `<div class="denuncia-error">No se pudieron cargar las denuncias publicadas.</div>`;
     }
 };
+
+// --- Sistema de Notificaciones en Tiempo Real y Web Push (segundo plano) ---
+let notifSwReg = null;
+let notifLastItems = [];
+
+function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+}
+
+function updateNotifBadge(items) {
+    const badge = document.getElementById('notif-badge');
+    if (!badge) return;
+    const lastSeenMs = Number(localStorage.getItem('intlax_last_notif_seen') || 0);
+    if (!lastSeenMs) {
+        // Primera visita: no mostrar contador falso
+        badge.classList.add('hidden');
+        badge.textContent = '';
+        return;
+    }
+    const unread = (items || []).filter(n => {
+        const t = Date.parse(n.fecha || 0) || 0;
+        return t > lastSeenMs;
+    }).length;
+    if (unread > 0) {
+        badge.textContent = unread > 9 ? '9+' : String(unread);
+        badge.classList.remove('hidden');
+    } else {
+        badge.classList.add('hidden');
+        badge.textContent = '';
+    }
+}
+
+async function refreshPushButtonState() {
+    const btn = document.getElementById('notif-push-toggle-btn');
+    const status = document.getElementById('notif-push-status');
+    if (!btn || !status) return;
+
+    const supported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+    if (!supported) {
+        btn.disabled = true;
+        btn.innerHTML = "<i class='bx bx-bell-off'></i> No disponible en este navegador";
+        status.textContent = 'En iPhone/iPad, agrega Intlax a tu pantalla de inicio (Compartir → Agregar a inicio) para activar alertas push.';
+        return;
+    }
+
+    if (Notification.permission === 'denied') {
+        btn.disabled = true;
+        btn.classList.remove('active');
+        btn.innerHTML = "<i class='bx bx-bell-off'></i> Notificaciones bloqueadas";
+        status.textContent = 'Habilita el permiso de notificaciones en la configuración de tu navegador para activarlas.';
+        return;
+    }
+
+    try {
+        if (!notifSwReg) notifSwReg = await navigator.serviceWorker.register('/sw.js');
+        const sub = await notifSwReg.pushManager.getSubscription();
+        if (sub) {
+            btn.disabled = false;
+            btn.classList.add('active');
+            btn.innerHTML = "<i class='bx bxs-bell-ring'></i> Alertas activadas (toca para desactivar)";
+            status.textContent = 'Recibirás alertas de nuevas noticias incluso con el navegador cerrado.';
+        } else {
+            btn.disabled = false;
+            btn.classList.remove('active');
+            btn.innerHTML = "<i class='bx bx-bell-plus'></i> Activar notificaciones";
+            status.textContent = 'Primero te pediremos permiso para enviarte alertas de última hora.';
+        }
+    } catch {
+        status.textContent = 'Toca el botón para intentar activar las notificaciones.';
+    }
+}
+
+window.loadRecentNotifications = async () => {
+    const list = document.getElementById('notif-list');
+    try {
+        const res = await fetch('/api/v1/notificaciones/recientes');
+        const data = await res.json();
+        notifLastItems = data.notificaciones || [];
+        updateNotifBadge(notifLastItems);
+        if (!list) return;
+        if (!notifLastItems.length) {
+            list.innerHTML = '<p style="color:#8E8E93; font-size:13px; text-align:center; padding:18px;">No hay notificaciones recientes.</p>';
+            return;
+        }
+        list.innerHTML = notifLastItems.map(n => {
+            const fechaTxt = n.fecha ? new Date(n.fecha).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+            return `
+                <a class="notif-item" href="/noticias/${escapeAttr(n.slug)}" onclick="window.closeNotificationsPanel()">
+                    <img src="${safeUrl(n.imageUrl, '/img/placeholder-noticia.jpg')}" alt="${escapeAttr(n.titulo)}" onerror="this.onerror=null;this.src='/img/placeholder-noticia.jpg';">
+                    <div class="notif-item-body">
+                        <div class="notif-item-cat">${escapeAttr(n.categoria_impacto || 'GENERAL')} · ${escapeAttr(n.municipio_tag || 'Tlaxcala')}</div>
+                        <div class="notif-item-title">${escapeAttr(n.titulo)}</div>
+                        <div class="notif-item-date">${escapeAttr(fechaTxt)}</div>
+                    </div>
+                </a>
+            `;
+        }).join('');
+    } catch {
+        if (list) list.innerHTML = '<p style="color:#fca5a5; font-size:13px; text-align:center; padding:18px;">No se pudieron cargar las notificaciones.</p>';
+    }
+};
+
+window.toggleNotificationsPanel = async (e) => {
+    if (e) e.stopPropagation();
+    const panel = document.getElementById('intlax-notif-panel');
+    const backdrop = document.getElementById('notif-backdrop');
+    if (!panel || !backdrop) return;
+    const isOpening = panel.classList.contains('hidden');
+    if (!isOpening) {
+        window.closeNotificationsPanel();
+        return;
+    }
+    panel.classList.remove('hidden');
+    backdrop.classList.remove('hidden');
+    // Marcar como vistas y ocultar el contador
+    localStorage.setItem('intlax_last_notif_seen', String(Date.now()));
+    const badge = document.getElementById('notif-badge');
+    if (badge) { badge.classList.add('hidden'); badge.textContent = ''; }
+    await Promise.all([refreshPushButtonState(), window.loadRecentNotifications()]);
+};
+
+window.closeNotificationsPanel = () => {
+    document.getElementById('intlax-notif-panel')?.classList.add('hidden');
+    document.getElementById('notif-backdrop')?.classList.add('hidden');
+};
+
+window.togglePushSubscription = async () => {
+    const btn = document.getElementById('notif-push-toggle-btn');
+    const status = document.getElementById('notif-push-status');
+    if (!btn || !status) return;
+    btn.disabled = true;
+
+    try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+            await refreshPushButtonState();
+            return;
+        }
+        if (!notifSwReg) notifSwReg = await navigator.serviceWorker.register('/sw.js');
+        const existingSub = await notifSwReg.pushManager.getSubscription();
+
+        if (existingSub) {
+            await fetch('/api/v1/push/unsubscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ endpoint: existingSub.endpoint })
+            }).catch(() => {});
+            await existingSub.unsubscribe();
+            await refreshPushButtonState();
+            return;
+        }
+
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+            status.textContent = 'No diste permiso para notificaciones. Puedes activarlo después desde la configuración del navegador.';
+            await refreshPushButtonState();
+            return;
+        }
+
+        const keyRes = await fetch('/api/v1/push/public-key');
+        const keyData = await keyRes.json();
+        if (!keyData.enabled || !keyData.publicKey) {
+            status.textContent = 'El servidor aún está iniciando el servicio de alertas. Intenta en unos minutos.';
+            btn.disabled = false;
+            return;
+        }
+
+        const sub = await notifSwReg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+        });
+
+        const saveRes = await fetch('/api/v1/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subscription: sub.toJSON() })
+        });
+        if (!saveRes.ok) throw new Error('Error guardando suscripción');
+
+        await refreshPushButtonState();
+    } catch (err) {
+        status.textContent = 'No se pudo activar las alertas en este momento.';
+        btn.disabled = false;
+    }
+};
+
+function initNotificationsSystem() {
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').then((reg) => {
+            notifSwReg = reg;
+        }).catch(() => {});
+    }
+    window.loadRecentNotifications();
+}
+

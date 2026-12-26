@@ -398,6 +398,20 @@ async function initDB() {
         try { await pool.execute('ALTER TABLE usuarios ADD COLUMN username VARCHAR(60) UNIQUE'); } catch (_) {}
         try { await pool.execute('ALTER TABLE usuarios ADD COLUMN password_hash VARCHAR(255)'); } catch (_) {}
         try { await pool.execute("ALTER TABLE usuarios ADD COLUMN auth_provider VARCHAR(30) DEFAULT 'local'"); } catch (_) {}
+        try { await pool.execute(`CREATE TABLE IF NOT EXISTS push_config (
+            id INT PRIMARY KEY,
+            public_key TEXT NOT NULL,
+            private_key TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`); } catch (_) {}
+        try { await pool.execute(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            endpoint VARCHAR(500) NOT NULL UNIQUE,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            user_agent VARCHAR(255) DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`); } catch (_) {}
         
         // Limpieza profunda: Eliminar noticias residuales de Google News (sin imágenes reales)
         await pool.execute("DELETE FROM noticias WHERE fuente = 'Google News' OR imageUrl LIKE '%googleusercontent.com%' OR imageUrl LIKE '%placeholder%'");
@@ -523,6 +537,20 @@ async function initDB() {
             sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN password_hash TEXT`, () => {});
             sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN auth_provider TEXT DEFAULT 'local'`, () => {});
             sqliteDB.run(`ALTER TABLE usuarios ADD COLUMN puntos_reputacion INTEGER DEFAULT 0`, () => {});
+            sqliteDB.run(`CREATE TABLE IF NOT EXISTS push_config (
+                id INTEGER PRIMARY KEY,
+                public_key TEXT NOT NULL,
+                private_key TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )`, () => {});
+            sqliteDB.run(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                endpoint TEXT UNIQUE NOT NULL,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent TEXT DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )`, () => {});
             // Migración segura para bases existentes sin la columna votos_totales_count
             sqliteDB.run(`ALTER TABLE noticias ADD COLUMN votos_totales_count INTEGER DEFAULT 0`, () => {
                 // Limpiar puntuaciones legadas fuera de rango (0–5) cuando no hay votos
@@ -1754,6 +1782,14 @@ app.post('/api/v1/admin/noticias', isAdmin, async (req, res) => {
             console.warn('No se pudo actualizar vault de respaldo:', vaultErr.message);
         }
         
+        // Envío automático de notificación push a suscriptores (segundo plano)
+        sendPushToAll({
+            title: 'Intlax | Nueva noticia',
+            body: String(titulo).slice(0, 140),
+            url: `/noticias/${slug}`,
+            tag: `noticia-${id}`
+        }).catch(() => {});
+
         res.json({ ok: true, id, slug });
     } catch (err) {
         console.error('Error al insertar noticia manual:', err);
@@ -2083,6 +2119,150 @@ app.post('/api/v1/auth/logout', (req, res) => {
     req.logout(() => {
         res.json({ ok: true });
     });
+});
+
+// --- SISTEMA DE NOTIFICACIONES WEB PUSH (Funciona incluso con el navegador cerrado) ---
+let webpushLib = null;
+try {
+    webpushLib = require('web-push');
+} catch (_) {
+    console.warn('⚠️ web-push no instalado; notificaciones push deshabilitadas.');
+}
+
+let cachedVapidKeys = null;
+async function getOrCreateVapidKeys() {
+    if (!webpushLib) return null;
+    if (cachedVapidKeys) return cachedVapidKeys;
+
+    const envPub = process.env.VAPID_PUBLIC_KEY;
+    const envPriv = process.env.VAPID_PRIVATE_KEY;
+    if (envPub && envPriv) {
+        cachedVapidKeys = { publicKey: envPub, privateKey: envPriv };
+    } else {
+        try {
+            const row = await dbQuery.get('SELECT public_key, private_key FROM push_config WHERE id = 1 LIMIT 1');
+            if (row && row.public_key && row.private_key) {
+                cachedVapidKeys = { publicKey: row.public_key, privateKey: row.private_key };
+            } else {
+                const generated = webpushLib.generateVAPIDKeys();
+                await dbQuery.execute(
+                    'INSERT INTO push_config (id, public_key, private_key) VALUES (1, ?, ?)',
+                    [generated.publicKey, generated.privateKey]
+                );
+                cachedVapidKeys = generated;
+            }
+        } catch (err) {
+            console.warn('⚠️ Error inicializando claves VAPID:', err.message);
+            return null;
+        }
+    }
+
+    const contact = process.env.VAPID_CONTACT || 'mailto:contacto@intlax.com';
+    webpushLib.setVapidDetails(contact, cachedVapidKeys.publicKey, cachedVapidKeys.privateKey);
+    return cachedVapidKeys;
+}
+
+async function sendPushToAll(payload) {
+    try {
+        const keys = await getOrCreateVapidKeys();
+        if (!keys || !webpushLib) return { sent: 0, failed: 0, removed: 0 };
+        const subs = await dbQuery.all('SELECT id, endpoint, p256dh, auth FROM push_subscriptions');
+        if (!subs || !subs.length) return { sent: 0, failed: 0, removed: 0 };
+
+        const message = JSON.stringify({
+            title: payload.title || 'Intlax | Noticias de Tlaxcala',
+            body: payload.body || 'Hay una nueva publicación en Intlax.',
+            url: payload.url || '/',
+            icon: '/favicon.png',
+            badge: '/favicon-48x48.png',
+            tag: payload.tag || 'intlax-news'
+        });
+
+        let sent = 0, failed = 0, removed = 0;
+        await Promise.all(subs.map(async (sub) => {
+            try {
+                await webpushLib.sendNotification({
+                    endpoint: sub.endpoint,
+                    keys: { p256dh: sub.p256dh, auth: sub.auth }
+                }, message);
+                sent++;
+            } catch (err) {
+                failed++;
+                if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+                    removed++;
+                    await dbQuery.execute('DELETE FROM push_subscriptions WHERE id = ?', [sub.id]).catch(() => {});
+                }
+            }
+        }));
+        return { sent, failed, removed };
+    } catch (err) {
+        console.warn('Error enviando notificaciones push:', err.message);
+        return { sent: 0, failed: 0, removed: 0 };
+    }
+}
+
+app.get('/api/v1/push/public-key', async (req, res) => {
+    const keys = await getOrCreateVapidKeys();
+    if (!keys) return res.json({ enabled: false, publicKey: null });
+    res.json({ enabled: true, publicKey: keys.publicKey });
+});
+
+app.post('/api/v1/push/subscribe', createRateLimiter(60 * 1000, 20), async (req, res) => {
+    try {
+        const sub = req.body?.subscription || req.body;
+        const endpoint = String(sub?.endpoint || '').trim();
+        const p256dh = String(sub?.keys?.p256dh || '').trim();
+        const auth = String(sub?.keys?.auth || '').trim();
+        if (!endpoint || !endpoint.startsWith('https://') || !p256dh || !auth) {
+            return res.status(400).json({ error: 'Suscripción de notificaciones inválida.' });
+        }
+        const ua = String(req.headers['user-agent'] || '').slice(0, 250);
+        const existing = await dbQuery.get('SELECT id FROM push_subscriptions WHERE endpoint = ? LIMIT 1', [endpoint]);
+        if (existing) {
+            await dbQuery.execute('UPDATE push_subscriptions SET p256dh = ?, auth = ?, user_agent = ? WHERE id = ?', [p256dh, auth, ua, existing.id]);
+        } else {
+            await dbQuery.execute('INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent) VALUES (?, ?, ?, ?)', [endpoint, p256dh, auth, ua]);
+        }
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(500).json({ error: 'No se pudo guardar la suscripción.' });
+    }
+});
+
+app.post('/api/v1/push/unsubscribe', createRateLimiter(60 * 1000, 20), async (req, res) => {
+    try {
+        const endpoint = String(req.body?.endpoint || '').trim();
+        if (endpoint) {
+            await dbQuery.execute('DELETE FROM push_subscriptions WHERE endpoint = ?', [endpoint]);
+        }
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(500).json({ error: 'No se pudo cancelar la suscripción.' });
+    }
+});
+
+app.get('/api/v1/notificaciones/recientes', async (req, res) => {
+    try {
+        const rows = await dbQuery.all(
+            `SELECT id, slug, titulo, categoria_impacto, municipio_tag, imageUrl, COALESCE(fecha_publicacion, fecha_captura) as fecha
+             FROM noticias
+             WHERE slug IS NOT NULL AND slug != ''
+             ORDER BY COALESCE(fecha_publicacion, fecha_captura) DESC
+             LIMIT 8`
+        );
+        res.json({ notificaciones: rows || [] });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/v1/admin/push/send', isAdmin, async (req, res) => {
+    const title = String(req.body?.title || 'Intlax | Aviso importante').trim().slice(0, 80);
+    const body = String(req.body?.body || '').trim().slice(0, 200);
+    const url = String(req.body?.url || '/').trim();
+    if (!body) return res.status(400).json({ error: 'Escribe el mensaje de la notificación.' });
+    const result = await sendPushToAll({ title, body, url, tag: `admin-${Date.now()}` });
+    res.json({ ok: true, ...result });
 });
 
 // Auth Routes
