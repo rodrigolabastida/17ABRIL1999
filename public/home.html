@@ -71,7 +71,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=7.1.0" rel="stylesheet">
+    <link href="/css/style.css?v=7.4.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -233,6 +233,7 @@
                     <div class="foro-live-badge">
                         <span class="pulse-dot"></span> MILENIO TV
                     </div>
+                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('milenio-player', 'MILENIO TV')"><i class='bx bx-window-open'></i> Flotante</button>
                     <div id="milenio-player" class="foro-video-wrapper">
                         <div class="video-placeholder">
                             <i class='bx bx-play-circle'></i>
@@ -246,6 +247,7 @@
                     <div class="foro-live-badge" style="background: #e62117;">
                         <span class="pulse-dot"></span> ACTUALIDAD RT
                     </div>
+                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('rt-player', 'ACTUALIDAD RT')"><i class='bx bx-window-open'></i> Flotante</button>
                     <div id="rt-player" class="foro-video-wrapper">
                         <div class="video-placeholder">
                             <i class='bx bx-play-circle'></i>
@@ -259,6 +261,7 @@
                     <div class="foro-live-badge" style="background: #0046CC;">
                         <span class="pulse-dot"></span> N+ MEDIA
                     </div>
+                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('nmas-player', 'N+ MEDIA')"><i class='bx bx-window-open'></i> Flotante</button>
                     <div id="nmas-player" class="foro-video-wrapper">
                         <div class="video-placeholder">
                             <i class='bx bx-play-circle'></i>
@@ -558,6 +561,18 @@
         </figure>
     </div>
 
-    <script src="/js/intlax_elite_v14.js?v=7.3.0"></script>
+    <!-- Mini reproductor flotante de TV en vivo (persiste entre vistas y scroll) -->
+    <div id="intlax-floating-tv" class="intlax-floating-tv hidden" role="complementary" aria-label="Reproductor flotante de TV en vivo">
+        <div id="floating-tv-bar" class="floating-tv-bar">
+            <span class="floating-tv-title"><span class="pulse-dot"></span> <span id="floating-tv-title-text">TV EN VIVO</span></span>
+            <div class="floating-tv-actions">
+                <button type="button" class="floating-tv-action-btn" onclick="window.closeFloatingTV(true)" title="Volver al canal"><i class='bx bx-expand-alt'></i> Volver</button>
+                <button type="button" class="floating-tv-action-btn floating-tv-close" onclick="window.closeFloatingTV(false)" aria-label="Cerrar ventana flotante"><i class='bx bx-x'></i></button>
+            </div>
+        </div>
+        <div id="intlax-floating-tv-body" class="floating-tv-body"></div>
+    </div>
+
+    <script src="/js/intlax_elite_v14.js?v=7.4.0"></script>
 </body>
 </html>

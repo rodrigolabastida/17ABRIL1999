@@ -943,6 +943,115 @@ function loadMilenioTV() {
     console.log('📺 Carrusel actualizado: Milenio + RT + N+');
 }
 
+// --- Mini reproductor flotante (mantiene video y audio al navegar o bajar dentro de Intlax) ---
+let activeFloatingState = null;
+
+window.openFloatingTV = function(playerId, title) {
+    const sourceContainer = document.getElementById(playerId);
+    const widget = document.getElementById('intlax-floating-tv');
+    const body = document.getElementById('intlax-floating-tv-body');
+    const titleEl = document.getElementById('floating-tv-title-text');
+    if (!sourceContainer || !widget || !body) return;
+
+    // Asegura que el iframe exista si el usuario toca Flotante antes de cargar
+    loadMilenioTV();
+
+    // Si ya había otra señal flotando, la devolvemos a su lugar primero
+    if (activeFloatingState && activeFloatingState.playerId !== playerId) {
+        window.closeFloatingTV(false);
+    }
+
+    const iframe = sourceContainer.querySelector('iframe');
+    if (!iframe) return;
+
+    if (titleEl) titleEl.textContent = title || 'TV EN VIVO';
+    // Mover el nodo iframe real preserva reproducción y audio sin recargar
+    body.innerHTML = '';
+    body.appendChild(iframe);
+
+    sourceContainer.innerHTML = `
+        <div class="tv-floating-placeholder">
+            <i class='bx bx-window-open' style="font-size:26px; color:var(--accent);"></i>
+            <span>Reproduciendo en ventana flotante</span>
+            <button type="button" onclick="window.closeFloatingTV(true)">Regresar aquí</button>
+        </div>
+    `;
+
+    activeFloatingState = { playerId, iframe, title };
+    widget.classList.remove('hidden');
+    initFloatingTVDrag();
+};
+
+window.closeFloatingTV = function(scrollBack = false) {
+    const widget = document.getElementById('intlax-floating-tv');
+    if (!activeFloatingState) {
+        if (widget) widget.classList.add('hidden');
+        return;
+    }
+    const { playerId, iframe } = activeFloatingState;
+    const sourceContainer = document.getElementById(playerId);
+    if (sourceContainer && iframe) {
+        sourceContainer.innerHTML = '';
+        sourceContainer.appendChild(iframe);
+    }
+    activeFloatingState = null;
+    if (widget) widget.classList.add('hidden');
+    if (scrollBack) {
+        const forosBtn = document.getElementById('nav-foros');
+        if (forosBtn) forosBtn.click();
+        setTimeout(() => {
+            sourceContainer?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 80);
+    }
+};
+
+let floatingDragBound = false;
+function initFloatingTVDrag() {
+    if (floatingDragBound) return;
+    const widget = document.getElementById('intlax-floating-tv');
+    const bar = document.getElementById('floating-tv-bar');
+    if (!widget || !bar) return;
+    floatingDragBound = true;
+
+    let dragging = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    const onStart = (e) => {
+        if (e.target.closest('button')) return;
+        const p = e.touches ? e.touches[0] : e;
+        const rect = widget.getBoundingClientRect();
+        dragging = true;
+        startX = p.clientX;
+        startY = p.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        widget.style.right = 'auto';
+        widget.style.bottom = 'auto';
+        widget.style.left = `${origLeft}px`;
+        widget.style.top = `${origTop}px`;
+    };
+
+    const onMove = (e) => {
+        if (!dragging) return;
+        const p = e.touches ? e.touches[0] : e;
+        const maxX = Math.max(8, window.innerWidth - widget.offsetWidth - 8);
+        const maxY = Math.max(8, window.innerHeight - widget.offsetHeight - 8);
+        const nextX = Math.min(maxX, Math.max(8, origLeft + (p.clientX - startX)));
+        const nextY = Math.min(maxY, Math.max(8, origTop + (p.clientY - startY)));
+        widget.style.left = `${nextX}px`;
+        widget.style.top = `${nextY}px`;
+    };
+
+    const onEnd = () => { dragging = false; };
+
+    bar.addEventListener('mousedown', onStart);
+    bar.addEventListener('touchstart', onStart, { passive: true });
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('touchmove', onMove, { passive: true });
+    window.addEventListener('mouseup', onEnd);
+    window.addEventListener('touchend', onEnd);
+}
+
 async function renderForosView(categoria = 'Todo') {
     const container = document.getElementById('foros-container');
     container.innerHTML = '<div class="loading-foros">Cargando debate ciudadano...</div>';
