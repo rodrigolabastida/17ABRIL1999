@@ -1339,7 +1339,7 @@ async function renderMunicipalities() {
 }
 
 function activateSearchView(activeCategorySlug = '') {
-    ['home-view', 'foros-view', 'profile-view', 'denuncias-view'].forEach(id => {
+    ['feed-view', 'foros-view', 'profile-view', 'denuncias-view'].forEach(id => {
         document.getElementById(id)?.classList.add('hidden');
     });
     document.getElementById('search-view')?.classList.remove('hidden');
@@ -1353,6 +1353,7 @@ function activateSearchView(activeCategorySlug = '') {
             pill.classList.toggle('active', href.endsWith(`/categoria/${activeCategorySlug}`));
         });
     }
+    window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 async function loadCategoria(slug) {
