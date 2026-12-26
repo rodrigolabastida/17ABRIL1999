@@ -2342,6 +2342,99 @@ app.get('/sitemap.xml', async (req, res) => {
     }
 });
 
+app.get(['/noticias', '/noticias/'], async (req, res) => {
+    try {
+        trackPageVisit(req, { ruta: '/noticias/', tipo: 'archivo', referencia: 'ultimas-noticias' });
+        const rows = await dbQuery.all(
+            `SELECT id, slug, titulo, resumen, imageUrl, autor, fuente, categoria_impacto, municipio_tag, vistas, fecha_publicacion, fecha_captura
+             FROM noticias
+             WHERE slug IS NOT NULL AND slug != ''
+             ORDER BY COALESCE(fecha_publicacion, fecha_captura) DESC
+             LIMIT 60`
+        );
+        const items = rows || [];
+        const cardsHtml = items.length ? items.map(n => {
+            const img = escapeHtmlAttr(n.imageUrl || '/img/placeholder-noticia.jpg');
+            const title = escapeHtmlAttr(n.titulo || 'Sin título');
+            const slug = escapeHtmlAttr(n.slug || '');
+            const cat = escapeHtmlAttr(n.categoria_impacto || 'GENERAL');
+            const muni = escapeHtmlAttr(n.municipio_tag || 'Tlaxcala');
+            const views = Number(n.vistas || 0).toLocaleString('es-MX');
+            const rawDate = n.fecha_publicacion || n.fecha_captura;
+            const dateTxt = rawDate ? new Date(rawDate).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+            const plainDesc = String(n.resumen || '').replace(/\[\[FOTO:[^\]]+\]\]/g, '').replace(/[#*>`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 150);
+            return `
+            <a href="/noticias/${slug}" style="display:flex; gap:14px; background:#141416; border:1px solid #262629; border-radius:14px; padding:12px; text-decoration:none; color:#fff; align-items:flex-start;">
+                <img src="${img}" alt="${title}" loading="lazy" style="width:112px; max-height:92px; object-fit:contain; background:#0b0b0c; border-radius:10px; flex-shrink:0;" onerror="this.onerror=null;this.src='/img/placeholder-noticia.jpg';">
+                <div style="min-width:0; flex:1;">
+                    <div style="font-size:11px; font-weight:800; color:#FFC107; text-transform:uppercase; margin-bottom:4px;">${cat} · ${muni}</div>
+                    <h2 style="margin:0 0 6px 0; font-size:16px; line-height:1.3; font-weight:800; color:#fff;">${title}</h2>
+                    ${plainDesc ? `<p style="margin:0 0 6px 0; font-size:13px; line-height:1.4; color:#A1A1AA;">${escapeHtmlAttr(plainDesc)}…</p>` : ''}
+                    <div style="font-size:11px; color:#71717A;">${escapeHtmlAttr(dateTxt)} · ${views} vistas</div>
+                </div>
+            </a>`;
+        }).join('\n') : '<p style="color:#8E8E93; text-align:center; padding:32px;">Aún no hay noticias publicadas.</p>';
+
+        const jsonLd = {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: 'Últimas Noticias de Tlaxcala | Intlax',
+            description: 'Archivo cronológico de las noticias más recientes de Tlaxcala publicadas por Intlax.',
+            url: `${SITE_URL}/noticias/`,
+            isPartOf: { '@type': 'WebSite', name: 'Intlax', url: `${SITE_URL}/` }
+        };
+
+        res.send(`<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <title>Últimas Noticias de Tlaxcala | Intlax</title>
+    <meta name="description" content="Consulta en orden cronológico todas las noticias más recientes de Tlaxcala, seguridad, accidentes y comunidad en Intlax.">
+    <link rel="canonical" href="${SITE_URL}/noticias/">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
+    <style>
+        body { margin:0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#0A0A0B; color:#fff; }
+        .wrap { max-width:860px; margin:0 auto; padding:20px 16px 60px; }
+        header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:16px; border-bottom:1px solid #222; margin-bottom:20px; flex-wrap:wrap; }
+        .brand { color:#FFC107; font-size:24px; font-weight:900; text-decoration:none; letter-spacing:-0.5px; }
+        nav { display:flex; gap:8px; flex-wrap:wrap; }
+        nav a { color:#D1D1D6; text-decoration:none; font-size:12px; font-weight:700; padding:6px 12px; border-radius:999px; background:#18181B; border:1px solid #2A2A2E; }
+        nav a:hover { border-color:#FFC107; color:#FFC107; }
+        h1 { font-size:26px; font-weight:900; margin:0 0 6px; }
+        .sub { color:#8E8E93; font-size:14px; margin:0 0 18px; }
+        .list { display:flex; flex-direction:column; gap:12px; }
+        @media (max-width:520px) { .list a { flex-direction:column; } .list img { width:100% !important; max-height:220px !important; } }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <header>
+            <a href="/" class="brand">Intlax</a>
+            <nav>
+                <a href="/">Portada</a>
+                <a href="/categoria/seguridad">Seguridad</a>
+                <a href="/categoria/politica">Política</a>
+                <a href="/categoria/movilidad">Movilidad</a>
+                <a href="/categoria/comunidad">Comunidad</a>
+            </nav>
+        </header>
+        <h1>Últimas noticias de Tlaxcala</h1>
+        <p class="sub">${items.length} publicaciones ordenadas de la más reciente a la más antigua.</p>
+        <div class="list">${cardsHtml}</div>
+    </div>
+</body>
+</html>`);
+    } catch (err) {
+        res.status(500).type('text/plain').send('Error cargando noticias recientes.');
+    }
+});
+
 app.get('/noticias/:slug', async (req, res) => {
     try {
         const htmlPath = path.join(__dirname, 'public/home.html');
