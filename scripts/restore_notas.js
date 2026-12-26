@@ -6,7 +6,10 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const SITE_URL = (process.env.SITE_URL || 'https://intlax.com').replace(/\/$/, '');
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Intlax!0c80bcbdebff';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+if (!ADMIN_PASSWORD) {
+    throw new Error('Define ADMIN_PASSWORD en tu archivo .env antes de ejecutar restore_notas.js');
+}
 const BACKUP_DB_PATH = process.env.INTLAX_BACKUP_DB || path.join(os.homedir(), 'Documents', 'INTLAX_BACKUP', 'notas_backup.db');
 
 async function runRestore() {
