@@ -912,11 +912,14 @@ function loadMilenioTV() {
     const milenio = document.getElementById('milenio-player');
     const rt = document.getElementById('rt-player');
     
-    // Milenio (Link directo proporcionado por el usuario)
+    // Milenio TV (Embed dinámico del canal oficial — no caduca al rotar el stream)
     if (milenio && !milenio.querySelector('iframe')) {
         milenio.innerHTML = `
-            <iframe src="https://www.youtube.com/embed/tQ941SU5UR0?autoplay=0&mute=1" 
-                    title="Milenio TV" allowfullscreen></iframe>
+            <iframe src="https://www.youtube.com/embed/live_stream?channel=UCFxHplbcoJK9m70c4VyTIxg&autoplay=0&mute=1" 
+                    title="Milenio TV en vivo"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    referrerpolicy="strict-origin-when-cross-origin"
+                    allowfullscreen></iframe>
         `;
     }
 
