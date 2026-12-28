@@ -2697,6 +2697,14 @@ app.get(['/noticias', '/noticias/'], async (req, res) => {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="robots" content="index, follow, max-image-preview:large">
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-5RX035FHVC"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'G-5RX035FHVC');
+    </script>
     <title>Últimas Noticias de Tlaxcala | Intlax</title>
     <meta name="description" content="Consulta en orden cronológico todas las noticias más recientes de Tlaxcala, seguridad, accidentes y comunidad en Intlax.">
     <link rel="canonical" href="${SITE_URL}/noticias/">

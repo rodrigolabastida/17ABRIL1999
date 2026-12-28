@@ -14,6 +14,13 @@ function trackSpaView(ruta, tipo = 'spa', referencia = '') {
             body: JSON.stringify({ ruta, tipo, referencia }),
             keepalive: true
         }).catch(() => {});
+        if (typeof window.gtag === 'function') {
+            window.gtag('event', 'page_view', {
+                page_path: ruta,
+                page_location: window.location.origin + ruta,
+                page_title: document.title
+            });
+        }
     } catch {}
 }
 
