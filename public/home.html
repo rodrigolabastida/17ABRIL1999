@@ -79,7 +79,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=7.8.0" rel="stylesheet">
+    <link href="/css/style.css?v=7.8.1" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -237,10 +237,12 @@
             <!-- TV EN VIVO 24/7 (Cabecera del Foro) -->
             <div class="foro-tv-carousel foro-tv-single">
                 <div class="tv-slide tv-slide-single">
-                    <div class="foro-live-badge" style="background: rgba(220, 38, 38, 0.9);">
-                        <span class="pulse-dot"></span> INTLAX TV 24/7
+                    <div class="tv-player-topbar">
+                        <div class="foro-live-badge tv-inline-badge" style="background: rgba(220, 38, 38, 0.9);">
+                            <span class="pulse-dot"></span> INTLAX TV 24/7
+                        </div>
+                        <button type="button" class="tv-pip-btn tv-inline-pip" onclick="window.openFloatingTV('intlax-tv-player', 'INTLAX TV 24/7')"><i class='bx bx-window-open'></i> Flotante</button>
                     </div>
-                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('intlax-tv-player', 'INTLAX TV 24/7')"><i class='bx bx-window-open'></i> Flotante</button>
                     <div id="intlax-tv-player" class="foro-video-wrapper">
                         <div class="video-placeholder">
                             <i class='bx bx-play-circle'></i>
