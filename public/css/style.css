@@ -1135,12 +1135,24 @@ body {
 }
 .foro-tv-carousel::-webkit-scrollbar { display: none; }
 
+.foro-tv-carousel.foro-tv-single {
+    max-width: 780px;
+    margin: 0 auto;
+    overflow-x: visible !important;
+    padding: 15px 20px 8px 20px;
+}
+
 .tv-slide {
     flex: 0 0 85% !important;
     min-width: 85% !important;
     scroll-snap-align: center;
     position: relative;
     animation: fadeIn 0.8s ease;
+}
+
+.tv-slide.tv-slide-single {
+    flex: 1 1 100% !important;
+    min-width: 100% !important;
 }
 
 .foro-video-wrapper {
@@ -1151,6 +1163,15 @@ body {
     overflow: hidden;
     box-shadow: 0 10px 30px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.05);
     border: none;
+    position: relative;
+}
+
+.foro-video-wrapper video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    background: #000;
 }
 
 .foro-live-badge {
@@ -2424,11 +2445,14 @@ body,
     background: #000000;
 }
 
-.floating-tv-body iframe {
+.floating-tv-body iframe,
+.floating-tv-body video {
     width: 100%;
     height: 100%;
     border: none;
     display: block;
+    background: #000000;
+    object-fit: contain;
 }
 
 /* --- Login y Registro de Usuarios (Correo / Usuario / Contraseña) --- */

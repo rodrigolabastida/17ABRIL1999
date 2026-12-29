@@ -79,7 +79,7 @@
     <!-- Boxicons para íconos -->
     <link href='https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css' rel='stylesheet'>
     <!-- Estilos -->
-    <link href="/css/style.css?v=7.6.0" rel="stylesheet">
+    <link href="/css/style.css?v=7.8.0" rel="stylesheet">
     
     <!-- Sensor Ninja: Bloquea el preloader si no es la Home -->
     <script>
@@ -234,52 +234,20 @@
 
         <!-- Vista de Foros (Nuevo) -->
         <section id="foros-view" class="hidden">
-            <!-- TV CAROUSEL (Cabecera del Foro) -->
-            <div class="foro-tv-carousel">
-                <!-- Slide 1: Milenio -->
-                <div class="tv-slide">
-                    <div class="foro-live-badge">
-                        <span class="pulse-dot"></span> MILENIO TV
+            <!-- TV EN VIVO 24/7 (Cabecera del Foro) -->
+            <div class="foro-tv-carousel foro-tv-single">
+                <div class="tv-slide tv-slide-single">
+                    <div class="foro-live-badge" style="background: rgba(220, 38, 38, 0.9);">
+                        <span class="pulse-dot"></span> INTLAX TV 24/7
                     </div>
-                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('milenio-player', 'MILENIO TV')"><i class='bx bx-window-open'></i> Flotante</button>
-                    <div id="milenio-player" class="foro-video-wrapper">
+                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('intlax-tv-player', 'INTLAX TV 24/7')"><i class='bx bx-window-open'></i> Flotante</button>
+                    <div id="intlax-tv-player" class="foro-video-wrapper">
                         <div class="video-placeholder">
                             <i class='bx bx-play-circle'></i>
-                            <span>Conectando Milenio...</span>
+                            <span>Conectando Intlax TV 24/7...</span>
                         </div>
                     </div>
                 </div>
-
-                <!-- Slide 2: RT -->
-                <div class="tv-slide">
-                    <div class="foro-live-badge" style="background: #e62117;">
-                        <span class="pulse-dot"></span> ACTUALIDAD RT
-                    </div>
-                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('rt-player', 'ACTUALIDAD RT')"><i class='bx bx-window-open'></i> Flotante</button>
-                    <div id="rt-player" class="foro-video-wrapper">
-                        <div class="video-placeholder">
-                            <i class='bx bx-play-circle'></i>
-                            <span>Conectando RT Noticias...</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Slide 3: Nmas -->
-                <div class="tv-slide">
-                    <div class="foro-live-badge" style="background: #0046CC;">
-                        <span class="pulse-dot"></span> N+ MEDIA
-                    </div>
-                    <button type="button" class="tv-pip-btn" onclick="window.openFloatingTV('nmas-player', 'N+ MEDIA')"><i class='bx bx-window-open'></i> Flotante</button>
-                    <div id="nmas-player" class="foro-video-wrapper">
-                        <div class="video-placeholder">
-                            <i class='bx bx-play-circle'></i>
-                            <span>Conectando N+ Media...</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="tv-nav-info">
-                <i class='bx bx-chevron-left'></i> Desliza para cambiar señal <i class='bx bx-chevron-right'></i>
             </div>
 
             <!-- Invitación WhatsApp (Canal + Comunidad) -->
@@ -600,6 +568,7 @@
         </div>
     </aside>
 
-    <script src="/js/intlax_elite_v14.js?v=7.7.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+    <script src="/js/intlax_elite_v14.js?v=7.8.0"></script>
 </body>
 </html>

@@ -748,7 +748,7 @@ function setupBottomNav() {
             document.getElementById('foros-view').classList.remove('hidden');
             forosBtn.classList.add('active');
             renderForosView();
-            loadMilenioTV(); // Carga de video bajo demanda
+            loadIntlaxTV(); // Carga de señal HLS 24/7 bajo demanda
         } else if (viewId === 'denuncias') {
             document.getElementById('denuncias-view').classList.remove('hidden');
             denunciasBtn.classList.add('active');
@@ -1067,41 +1067,85 @@ window.fillSearch = function(term) {
     executeSearch(term);
 };
 
-// --- LOGICA DE FOROS ---
-function loadMilenioTV() {
-    const milenio = document.getElementById('milenio-player');
-    const rt = document.getElementById('rt-player');
-    
-    // Milenio TV (Embed dinámico del canal oficial — no caduca al rotar el stream)
-    if (milenio && !milenio.querySelector('iframe')) {
-        milenio.innerHTML = `
-            <iframe src="https://www.youtube.com/embed/live_stream?channel=UCFxHplbcoJK9m70c4VyTIxg&autoplay=0&mute=1" 
-                    title="Milenio TV en vivo"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    referrerpolicy="strict-origin-when-cross-origin"
-                    allowfullscreen></iframe>
-        `;
+// --- LOGICA DE FOROS (INTLAX TV 24/7 EN VIVO HLS) ---
+const INTLAX_TV_HLS_URL = 'https://srv2250592.hstgr.cloud/tv/hls/live.m3u8';
+let intlaxHlsInstance = null;
+
+function loadIntlaxTV(forceReload = false) {
+    const container = document.getElementById('intlax-tv-player');
+    if (!container) return;
+
+    // Si ya está flotando o ya hay video activo y no se pidió recargar, no reiniciamos
+    if (!forceReload && ((activeFloatingState && activeFloatingState.playerId === 'intlax-tv-player') || container.querySelector('video'))) {
+        return;
     }
 
-    // RT Noticias (Official Embed)
-    if (rt && !rt.querySelector('iframe')) {
-        rt.innerHTML = `
-            <iframe src="https://actualidad.rt.com/live-embed" 
-                    title="RT Noticias" allowfullscreen></iframe>
-        `;
+    if (intlaxHlsInstance) {
+        try { intlaxHlsInstance.destroy(); } catch (e) {}
+        intlaxHlsInstance = null;
     }
 
-    // N+ Media (Direct Link)
-    const nmas = document.getElementById('nmas-player');
-    if (nmas && !nmas.querySelector('iframe')) {
-        nmas.innerHTML = `
-            <iframe src="https://www.youtube.com/embed/p2AzyIEuFak?autoplay=0&mute=1" 
-                    title="N+ Media" allowfullscreen></iframe>
+    container.innerHTML = `
+        <video id="intlax-live-video" controls autoplay muted playsinline preload="auto"
+               aria-label="Intlax TV 24/7 en vivo"
+               style="width:100%; height:100%; background:#000; object-fit:contain;"></video>
+    `;
+    const video = document.getElementById('intlax-live-video');
+    if (!video) return;
+
+    const showStreamError = () => {
+        if (activeFloatingState && activeFloatingState.playerId === 'intlax-tv-player') return;
+        container.innerHTML = `
+            <div class="video-placeholder" style="gap:10px; padding:20px; text-align:center;">
+                <i class='bx bx-wifi-off' style="font-size:32px; color:#f87171;"></i>
+                <span style="font-size:13px; color:#e4e4e7;">La señal en vivo se reconecta en unos segundos.</span>
+                <button type="button" onclick="window.loadIntlaxTV(true)"
+                        style="background:#dc2626; color:#fff; border:none; border-radius:999px; padding:7px 16px; font-size:12px; font-weight:700; cursor:pointer;">
+                    Reintentar señal
+                </button>
+            </div>
         `;
+    };
+
+    if (window.Hls && window.Hls.isSupported()) {
+        const hls = new window.Hls({
+            lowLatencyMode: true,
+            enableWorker: true,
+            backBufferLength: 30
+        });
+        intlaxHlsInstance = hls;
+        hls.loadSource(INTLAX_TV_HLS_URL);
+        hls.attachMedia(video);
+        hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+            video.play().catch(() => {});
+        });
+        hls.on(window.Hls.Events.ERROR, (event, data) => {
+            if (data && data.fatal) {
+                if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+                    hls.startLoad();
+                } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+                    hls.recoverMediaError();
+                } else {
+                    try { hls.destroy(); } catch (e) {}
+                    intlaxHlsInstance = null;
+                    showStreamError();
+                }
+            }
+        });
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = INTLAX_TV_HLS_URL;
+        video.addEventListener('loadedmetadata', () => {
+            video.play().catch(() => {});
+        });
+        video.addEventListener('error', showStreamError);
+    } else {
+        showStreamError();
     }
-    
-    console.log('📺 Carrusel actualizado: Milenio + RT + N+');
+
+    console.log('📺 Señal en vivo cargada: Intlax TV 24/7 (HLS)');
 }
+window.loadIntlaxTV = loadIntlaxTV;
+window.loadMilenioTV = loadIntlaxTV;
 
 // --- Mini reproductor flotante (mantiene video y audio al navegar o bajar dentro de Intlax) ---
 let activeFloatingState = null;
@@ -1113,21 +1157,21 @@ window.openFloatingTV = function(playerId, title) {
     const titleEl = document.getElementById('floating-tv-title-text');
     if (!sourceContainer || !widget || !body) return;
 
-    // Asegura que el iframe exista si el usuario toca Flotante antes de cargar
-    loadMilenioTV();
+    // Asegura que el reproductor exista si el usuario toca Flotante antes de cargar
+    loadIntlaxTV();
 
     // Si ya había otra señal flotando, la devolvemos a su lugar primero
     if (activeFloatingState && activeFloatingState.playerId !== playerId) {
         window.closeFloatingTV(false);
     }
 
-    const iframe = sourceContainer.querySelector('iframe');
-    if (!iframe) return;
+    const mediaEl = sourceContainer.querySelector('video, iframe');
+    if (!mediaEl) return;
 
-    if (titleEl) titleEl.textContent = title || 'TV EN VIVO';
-    // Mover el nodo iframe real preserva reproducción y audio sin recargar
+    if (titleEl) titleEl.textContent = title || 'INTLAX TV 24/7';
+    // Mover el nodo video/iframe real preserva reproducción y audio sin recargar
     body.innerHTML = '';
-    body.appendChild(iframe);
+    body.appendChild(mediaEl);
 
     sourceContainer.innerHTML = `
         <div class="tv-floating-placeholder">
@@ -1137,7 +1181,7 @@ window.openFloatingTV = function(playerId, title) {
         </div>
     `;
 
-    activeFloatingState = { playerId, iframe, title };
+    activeFloatingState = { playerId, mediaEl, title };
     widget.classList.remove('hidden');
     initFloatingTVDrag();
 };
@@ -1148,11 +1192,11 @@ window.closeFloatingTV = function(scrollBack = false) {
         if (widget) widget.classList.add('hidden');
         return;
     }
-    const { playerId, iframe } = activeFloatingState;
+    const { playerId, mediaEl } = activeFloatingState;
     const sourceContainer = document.getElementById(playerId);
-    if (sourceContainer && iframe) {
+    if (sourceContainer && mediaEl) {
         sourceContainer.innerHTML = '';
-        sourceContainer.appendChild(iframe);
+        sourceContainer.appendChild(mediaEl);
     }
     activeFloatingState = null;
     if (widget) widget.classList.add('hidden');
