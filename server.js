@@ -63,6 +63,14 @@ const net = require('net');
 
 const app = express();
 app.disable('x-powered-by');
+
+// Cabeceras de seguridad HTTP
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+});
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '256kb' }));
 
@@ -3112,6 +3120,18 @@ app.get(['/aviso-de-privacidad', '/aviso-de-privacidad/', '/aviso-de-privacidad.
 app.get(['/terminos-y-condiciones', '/terminos-y-condiciones/', '/terminos-y-condiciones.html', '/codigo-de-etica', '/codigo-de-etica/', '/codigo-de-etica.html'], (req, res) => res.redirect(301, '/terminos'));
 app.get(['/publicidad', '/publicidad/'], (req, res) => res.redirect(301, '/contacto'));
 
+// Bloqueo y desindexación rápida (HTTP 410 Gone) para URLs heredadas de spam de casino / WordPress antiguo
+const SPAM_GONE_REGEX = /(\/(wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php)(\/|$))|(\.php(\/|$))|(casino|kasino|kasyno|gambling|pokie|ballonix|vera-john|litecoin|krypto-wetten|automaty|mobile-casino|online-slot|online-casino|-rtp-)/i;
+app.use((req, res, next) => {
+    if (SPAM_GONE_REGEX.test(req.path || '')) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        return res.status(410).type('html').send(
+            '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>410 — Contenido eliminado</title></head><body style="background:#0a0a0c;color:#e4e4e7;font-family:sans-serif;text-align:center;padding:80px 20px;"><h1 style="color:#ffcc00;">410 — Contenido eliminado permanentemente</h1><p>Esta dirección no pertenece a Intlax y fue retirada de forma definitiva.</p><a href="/" style="color:#ffcc00;">Ir a Intlax</a></body></html>'
+        );
+    }
+    next();
+});
+
 app.get('*', (req, res) => {
     try {
         const htmlPath = path.join(__dirname, 'public/home.html');
@@ -3119,12 +3139,15 @@ app.get('*', (req, res) => {
         const html = renderSeoHtml(baseHtml, {
             title: 'Página no encontrada (404) | Intlax',
             description: 'La página que buscas no existe en Intlax.',
-            canonicalUrl: `${SITE_URL}/`,
+            canonicalUrl: `${SITE_URL}${req.path}`,
             robots: 'noindex, nofollow'
-        }).replace(
-            /(<main class="content-wrapper">)[\s\S]*?(<\/main>)/,
-            `$1<div style="text-align:center; padding:80px 20px; color:#fff;"><h1 style="font-size:32px; font-weight:800; color:#FFCC00; margin-bottom:12px;">404 — Página no encontrada</h1><p style="color:#8E8E93; margin-bottom:24px;">La ruta que intentas abrir no existe o fue movida.</p><a href="/" style="display:inline-block; background:#FFCC00; color:#000; font-weight:800; padding:12px 24px; border-radius:12px; text-decoration:none;">Volver al inicio</a></div>$2`
-        );
+        })
+            .replace(/<link rel="canonical" href="[^"]*">\s*/i, '')
+            .replace(
+                /(<main class="content-wrapper">)[\s\S]*?(<\/main>)/,
+                `$1<div style="text-align:center; padding:80px 20px; color:#fff;"><h1 style="font-size:32px; font-weight:800; color:#FFCC00; margin-bottom:12px;">404 — Página no encontrada</h1><p style="color:#8E8E93; margin-bottom:24px;">La ruta que intentas abrir no existe o fue movida.</p><a href="/" style="display:inline-block; background:#FFCC00; color:#000; font-weight:800; padding:12px 24px; border-radius:12px; text-decoration:none;">Volver al inicio</a></div>$2`
+            );
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         res.status(404).send(html);
     } catch (err) {
         res.status(404).send('404 — Página no encontrada');
