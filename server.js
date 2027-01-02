@@ -2466,19 +2466,122 @@ app.get('/robots.txt', (req, res) => {
     );
 });
 
+// --- Perfiles de Autor y Fechas en America/Mexico_City (Google News E-E-A-T) ---
+const AUTHORS_DIRECTORY = {
+    'rodrigo-labastida': {
+        slug: 'rodrigo-labastida',
+        name: 'Ing. Rodrigo Labastida',
+        role: 'Director de Intlax',
+        type: 'Person',
+        photo: null,
+        bio: 'Director de Intlax, medio digital de comunicación enfocado en la cobertura informativa de Tlaxcala. [COMPLETAR: semblanza breve]',
+        matchNames: ['rodrigo labastida', 'ing. rodrigo labastida', 'ing rodrigo labastida']
+    },
+    'alexis-p-gonzalez': {
+        slug: 'alexis-p-gonzalez',
+        name: 'Alexis P. González',
+        role: 'Reportero / Colaborador',
+        type: 'Person',
+        photo: null,
+        bio: 'Reportero y colaborador de Intlax en cobertura de seguridad, sucesos y acontecimientos en Tlaxcala. [COMPLETAR: semblanza breve]',
+        matchNames: ['alexis p. gonzález', 'alexis p. gonzalez', 'alexis gonzalez', 'alexis p gonzález']
+    },
+    'redaccion-intlax': {
+        slug: 'redaccion-intlax',
+        name: 'Redacción Intlax',
+        role: 'Mesa Editorial de Intlax',
+        type: 'NewsMediaOrganization',
+        photo: '/favicon.png',
+        bio: 'Equipo editorial de Intlax encargado de la verificación, edición y publicación de noticias de Tlaxcala y de interés nacional.',
+        matchNames: ['redacción intlax', 'redaccion intlax', 'intlax', '']
+    }
+};
+
+function resolveAuthorProfile(rawAuthor) {
+    const clean = String(rawAuthor || '').trim();
+    const lower = clean.toLowerCase();
+    for (const key of Object.keys(AUTHORS_DIRECTORY)) {
+        const a = AUTHORS_DIRECTORY[key];
+        if (a.matchNames.includes(lower)) return a;
+    }
+    if (!clean) return AUTHORS_DIRECTORY['redaccion-intlax'];
+    const dynamicSlug = generarSlug(clean);
+    return {
+        slug: dynamicSlug || 'redaccion-intlax',
+        name: clean,
+        role: 'Colaborador de Intlax',
+        type: 'Person',
+        photo: null,
+        bio: `${clean}, colaborador en Intlax. [COMPLETAR: semblanza breve]`,
+        matchNames: [lower]
+    };
+}
+
+function parseDateSafe(raw) {
+    if (!raw) return null;
+    if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+    const s = String(raw).trim();
+    // Si viene como 'YYYY-MM-DD HH:mm:ss' sin zona, lo interpretamos en UTC (como se guarda en SQLite/MariaDB)
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) {
+        const d = new Date(s.replace(' ', 'T') + 'Z');
+        return isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+function toMexicoCityIso(raw) {
+    const d = parseDateSafe(raw);
+    if (!d) return undefined;
+    // America/Mexico_City no aplica horario de verano desde 2022 (UTC-06:00 fijo)
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Mexico_City',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+    }).formatToParts(d);
+    const get = (t) => (parts.find(p => p.type === t) || {}).value || '00';
+    const hh = get('hour') === '24' ? '00' : get('hour');
+    return `${get('year')}-${get('month')}-${get('day')}T${hh}:${get('minute')}:${get('second')}-06:00`;
+}
+
+function formatMexicoCityDateTime(raw) {
+    const d = parseDateSafe(raw);
+    if (!d) return '';
+    return d.toLocaleString('es-MX', {
+        timeZone: 'America/Mexico_City',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    }) + ' h (CDMX)';
+}
+
+const SPAM_GONE_REGEX = /(\/(wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php)(\/|$))|(\.php(\/|$))|(casino|kasino|kasyno|gambling|pokie|ballonix|vera-john|litecoin|krypto-wetten|automaty|mobile-casino|online-slot|online-casino|-rtp-)/i;
+
 app.get('/news-sitemap.xml', async (req, res) => {
     try {
         const rows = await dbQuery.all(
-            "SELECT titulo, slug, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 200"
+            "SELECT titulo, slug, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_publicacion DESC, fecha_captura DESC LIMIT 1000"
         );
         const cutoff = Date.now() - (48 * 60 * 60 * 1000);
+        const seen = new Set();
         const recent = (rows || []).filter(r => {
-            const d = new Date(r.fecha_publicacion || r.fecha_captura || 0).getTime();
-            return !isNaN(d) && d >= cutoff;
-        });
+            if (!r.slug || seen.has(r.slug) || SPAM_GONE_REGEX.test(`/noticias/${r.slug}`)) return false;
+            const d = parseDateSafe(r.fecha_publicacion || r.fecha_captura);
+            if (!d || d.getTime() < cutoff) return false;
+            seen.add(r.slug);
+            return true;
+        }).slice(0, 1000);
 
         const xmlItems = recent.map(r => {
-            const pubDate = new Date(r.fecha_publicacion || r.fecha_captura).toISOString();
+            const pubDate = toMexicoCityIso(r.fecha_publicacion || r.fecha_captura);
             return `  <url>\n` +
                 `    <loc>${escapeHtmlAttr(`${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`)}</loc>\n` +
                 `    <news:news>\n` +
@@ -2599,19 +2702,34 @@ app.get('/', async (req, res) => {
 app.get('/sitemap.xml', async (req, res) => {
     try {
         const rows = await dbQuery.all(
-            "SELECT slug, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_captura DESC LIMIT 500"
+            "SELECT slug, fecha_publicacion, fecha_captura FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_publicacion DESC, fecha_captura DESC LIMIT 1000"
         );
-        const nowIso = new Date().toISOString();
-        const urls = [
-            { loc: `${SITE_URL}/`, lastmod: nowIso, changefreq: 'hourly', priority: '1.0' },
-            { loc: `${SITE_URL}/nosotros`, changefreq: 'monthly', priority: '0.4' },
-            { loc: `${SITE_URL}/contacto`, changefreq: 'monthly', priority: '0.4' },
-            { loc: `${SITE_URL}/privacidad`, changefreq: 'monthly', priority: '0.3' },
-            { loc: `${SITE_URL}/terminos`, changefreq: 'monthly', priority: '0.3' }
-        ];
+        const nowIso = toMexicoCityIso(new Date());
+        const seenLoc = new Set();
+        const pushUrl = (u) => {
+            if (!u || !u.loc || seenLoc.has(u.loc) || SPAM_GONE_REGEX.test(u.loc)) return;
+            seenLoc.add(u.loc);
+            urls.push(u);
+        };
+        const urls = [];
+        pushUrl({ loc: `${SITE_URL}/`, lastmod: nowIso, changefreq: 'hourly', priority: '1.0' });
+        pushUrl({ loc: `${SITE_URL}/noticias/`, lastmod: nowIso, changefreq: 'hourly', priority: '0.95' });
+        pushUrl({ loc: `${SITE_URL}/nosotros`, changefreq: 'monthly', priority: '0.5' });
+        pushUrl({ loc: `${SITE_URL}/contacto`, changefreq: 'monthly', priority: '0.5' });
+        pushUrl({ loc: `${SITE_URL}/politica-editorial`, changefreq: 'monthly', priority: '0.5' });
+        pushUrl({ loc: `${SITE_URL}/privacidad`, changefreq: 'monthly', priority: '0.3' });
+        pushUrl({ loc: `${SITE_URL}/terminos`, changefreq: 'monthly', priority: '0.3' });
+
+        Object.keys(AUTHORS_DIRECTORY).forEach(authorSlug => {
+            pushUrl({
+                loc: `${SITE_URL}/autor/${authorSlug}`,
+                changefreq: 'weekly',
+                priority: '0.6'
+            });
+        });
 
         Object.keys(CATEGORIES_MAP).forEach(catKey => {
-            urls.push({
+            pushUrl({
                 loc: `${SITE_URL}/categoria/${catKey}`,
                 changefreq: 'daily',
                 priority: '0.85'
@@ -2619,7 +2737,7 @@ app.get('/sitemap.xml', async (req, res) => {
         });
 
         municipalities.forEach(m => {
-            urls.push({
+            pushUrl({
                 loc: `${SITE_URL}/municipio/${slugifyMunicipio(m.name)}`,
                 changefreq: 'daily',
                 priority: '0.8'
@@ -2628,12 +2746,8 @@ app.get('/sitemap.xml', async (req, res) => {
 
         (rows || []).forEach(r => {
             const rawDate = r.fecha_publicacion || r.fecha_captura;
-            let lastmod = null;
-            if (rawDate) {
-                const parsed = new Date(rawDate);
-                if (!isNaN(parsed.getTime())) lastmod = parsed.toISOString();
-            }
-            urls.push({
+            const lastmod = toMexicoCityIso(rawDate) || null;
+            pushUrl({
                 loc: `${SITE_URL}/noticias/${encodeURIComponent(r.slug)}`,
                 lastmod,
                 changefreq: 'weekly',
@@ -2788,11 +2902,18 @@ app.get('/noticias/:slug', async (req, res) => {
             : (noticia.imageUrl && noticia.imageUrl.startsWith('/'))
                 ? `${SITE_URL}${noticia.imageUrl}`
                 : `${SITE_URL}/img/og-image.png`;
-        const publishedIso = noticia.fecha_publicacion ? new Date(noticia.fecha_publicacion).toISOString() : undefined;
-        const authorName = (noticia.autor && noticia.autor.trim()) ? noticia.autor.trim() : '';
-        const authorSchema = (authorName && authorName.toLowerCase() !== 'intlax')
-            ? { '@type': 'Person', name: authorName }
-            : { '@type': 'Organization', name: noticia.fuente || 'Intlax' };
+        const publishedIso = toMexicoCityIso(noticia.fecha_publicacion || noticia.fecha_captura);
+        const modifiedRaw = noticia.fecha_actualizacion || noticia.updated_at || null;
+        const modifiedIso = modifiedRaw ? toMexicoCityIso(modifiedRaw) : publishedIso;
+        const showUpdated = Boolean(modifiedIso && publishedIso && modifiedIso !== publishedIso);
+        const authorProfile = resolveAuthorProfile(noticia.autor);
+        const authorUrl = `${SITE_URL}/autor/${authorProfile.slug}`;
+        const authorSchema = authorProfile.type === 'Person'
+            ? { '@type': 'Person', name: authorProfile.name, url: authorUrl }
+            : { '@type': 'NewsMediaOrganization', name: authorProfile.name, url: authorUrl };
+        const isSponsored = /publicidad|patrocinad/i.test(`${noticia.categoria_impacto || ''} ${noticia.etiqueta_foro || ''}`);
+        const visiblePubDate = formatMexicoCityDateTime(noticia.fecha_publicacion || noticia.fecha_captura);
+        const visibleModDate = showUpdated ? formatMexicoCityDateTime(modifiedRaw) : '';
 
         const jsonLd = {
             '@context': 'https://schema.org',
@@ -2801,7 +2922,7 @@ app.get('/noticias/:slug', async (req, res) => {
             description: seoDesc,
             image: [ogImage],
             datePublished: publishedIso,
-            dateModified: publishedIso,
+            dateModified: modifiedIso || publishedIso,
             articleSection: noticia.categoria_impacto || 'Tlaxcala',
             inLanguage: 'es-MX',
             mainEntityOfPage: {
@@ -2812,10 +2933,17 @@ app.get('/noticias/:slug', async (req, res) => {
             publisher: {
                 '@type': 'NewsMediaOrganization',
                 name: 'Intlax',
+                url: `${SITE_URL}/`,
                 logo: {
                     '@type': 'ImageObject',
-                    url: `${SITE_URL}/favicon.png`
-                }
+                    url: `${SITE_URL}/favicon.png`,
+                    width: 192,
+                    height: 192
+                },
+                sameAs: [
+                    'https://www.tiktok.com/@intlax',
+                    'https://whatsapp.com/channel/0029VaBZK7i6xCSP66FvmV10'
+                ]
             }
         };
 
@@ -2843,11 +2971,14 @@ app.get('/noticias/:slug', async (req, res) => {
                     <span>${escapeHtmlAttr(noticia.titulo)}</span>
                 </nav>
                 <header>
-                    <p style="color:#FFCC00; font-weight:700; font-size:12px; text-transform:uppercase;">${escapeHtmlAttr(noticia.fuente || 'Intlax')}</p>
+                    ${isSponsored
+                        ? `<p style="display:inline-block; background:#FFCC00; color:#000; font-weight:800; font-size:11px; letter-spacing:0.6px; padding:4px 10px; border-radius:999px; text-transform:uppercase; margin:0 0 8px 0;">PUBLICIDAD · CONTENIDO PATROCINADO</p>`
+                        : `<p style="color:#FFCC00; font-weight:700; font-size:12px; text-transform:uppercase; margin:0 0 6px 0;">INTLAX</p>`}
                     <h1 style="font-size:28px; font-weight:800; line-height:1.2; margin:8px 0 12px 0; overflow-wrap:anywhere;">${escapeHtmlAttr(noticia.titulo)}</h1>
-                    <div style="font-size:13px; color:#8E8E93; margin-bottom:16px;">
-                        <span>Por ${escapeHtmlAttr(authorName || noticia.fuente || 'Redacción Intlax')}</span> •
-                        <time datetime="${escapeHtmlAttr(publishedIso || '')}">${publishedIso ? new Date(publishedIso).toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }) : 'Hoy'}</time>
+                    <div style="font-size:13px; color:#A1A1AA; margin-bottom:16px; line-height:1.5;">
+                        <span>Por <a href="/autor/${escapeHtmlAttr(authorProfile.slug)}" rel="author" style="color:#FFCC00; font-weight:700; text-decoration:none;">${escapeHtmlAttr(authorProfile.name)}</a></span> •
+                        <time datetime="${escapeHtmlAttr(publishedIso || '')}">${escapeHtmlAttr(visiblePubDate || 'Hoy')}</time>
+                        ${showUpdated ? `<br><span style="color:#8E8E93; font-size:12px;">Actualizado: <time datetime="${escapeHtmlAttr(modifiedIso)}">${escapeHtmlAttr(visibleModDate)}</time></span>` : ''}
                     </div>
                 </header>
                 <figure style="margin:0 0 22px 0; background:#111113; border-radius:14px; overflow:hidden; border:1px solid #2C2C2E;">
@@ -3105,6 +3236,105 @@ app.get('/terminos', (req, res) => {
     trackPageVisit(req, { ruta: '/terminos', tipo: 'legal', referencia: 'terminos' });
     res.sendFile(path.join(__dirname, 'public/terminos.html'));
 });
+app.get(['/politica-editorial', '/politica-editorial/'], (req, res) => {
+    trackPageVisit(req, { ruta: '/politica-editorial', tipo: 'legal', referencia: 'politica-editorial' });
+    res.sendFile(path.join(__dirname, 'public/politica-editorial.html'));
+});
+
+// Páginas de Autor (E-E-A-T / Google News)
+app.get('/autor/:slug', async (req, res) => {
+    try {
+        const slugParam = String(req.params.slug || '').toLowerCase().trim();
+        const profile = AUTHORS_DIRECTORY[slugParam];
+        if (!profile) {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+            return res.status(404).send('404 — Autor no encontrado');
+        }
+        trackPageVisit(req, { ruta: `/autor/${profile.slug}`, tipo: 'autor', referencia: profile.slug });
+        const allRows = await dbQuery.all(
+            "SELECT titulo, slug, autor, fecha_publicacion, fecha_captura, municipio_tag, categoria_impacto FROM noticias WHERE slug IS NOT NULL AND slug != '' ORDER BY fecha_publicacion DESC, fecha_captura DESC LIMIT 200"
+        );
+        const authorArticles = (allRows || []).filter(r => resolveAuthorProfile(r.autor).slug === profile.slug);
+        const canonicalUrl = `${SITE_URL}/autor/${profile.slug}`;
+        const profileJsonLd = {
+            '@context': 'https://schema.org',
+            '@type': 'ProfilePage',
+            url: canonicalUrl,
+            mainEntity: {
+                '@type': profile.type,
+                name: profile.name,
+                jobTitle: profile.type === 'Person' ? profile.role : undefined,
+                description: profile.bio,
+                url: canonicalUrl,
+                worksFor: profile.type === 'Person' ? {
+                    '@type': 'NewsMediaOrganization',
+                    name: 'Intlax',
+                    url: `${SITE_URL}/`
+                } : undefined,
+                sameAs: [
+                    'https://www.tiktok.com/@intlax',
+                    'https://whatsapp.com/channel/0029VaBZK7i6xCSP66FvmV10'
+                ]
+            }
+        };
+        const articlesHtml = authorArticles.length > 0
+            ? authorArticles.map(a => {
+                const dt = formatMexicoCityDateTime(a.fecha_publicacion || a.fecha_captura);
+                return `<a href="/noticias/${escapeHtmlAttr(a.slug)}" style="display:block; padding:14px 16px; background:#141416; border:1px solid #232326; border-radius:12px; color:#fff; text-decoration:none; margin-bottom:10px;">
+                    <div style="font-size:16px; font-weight:700; margin-bottom:4px;">${escapeHtmlAttr(a.titulo)}</div>
+                    <div style="font-size:12px; color:#8E8E93;">${escapeHtmlAttr(dt)}${a.municipio_tag ? ' · ' + escapeHtmlAttr(a.municipio_tag) : ''}</div>
+                </a>`;
+            }).join('')
+            : '<p style="color:#8E8E93;">Aún no hay publicaciones registradas con esta firma.</p>';
+
+        const photoBlock = profile.photo
+            ? `<img src="${escapeHtmlAttr(profile.photo)}" alt="${escapeHtmlAttr(profile.name)}" style="width:88px; height:88px; border-radius:50%; object-fit:cover; border:2px solid #FFCC00;">`
+            : `<div style="width:88px; height:88px; border-radius:50%; background:#1E1E22; border:2px dashed #FFCC00; display:flex; align-items:center; justify-content:center; font-size:11px; color:#FDE047; text-align:center; padding:6px;">Foto [COMPLETAR]</div>`;
+
+        res.send(`<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtmlAttr(profile.name)} | ${escapeHtmlAttr(profile.role)} | Intlax</title>
+    <meta name="description" content="${escapeHtmlAttr(profile.bio)}">
+    <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}">
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <script type="application/ld+json">${JSON.stringify(profileJsonLd)}</script>
+</head>
+<body style="background:#0A0A0B; color:#fff; font-family:'Outfit',sans-serif; line-height:1.6; padding:32px 20px 60px; max-width:820px; margin:0 auto;">
+    <a href="/" style="color:#FFCC00; text-decoration:none; font-size:14px; font-weight:700;">← Volver a Intlax</a>
+    <header style="display:flex; flex-wrap:wrap; align-items:center; gap:18px; margin:22px 0; padding:20px; background:#141416; border:1px solid #232326; border-radius:16px;">
+        ${photoBlock}
+        <div style="flex:1; min-width:220px;">
+            <p style="margin:0; color:#FFCC00; font-size:12px; font-weight:800; text-transform:uppercase;">${escapeHtmlAttr(profile.role)}</p>
+            <h1 style="margin:4px 0 8px; font-size:28px; font-weight:800;">${escapeHtmlAttr(profile.name)}</h1>
+            <p style="margin:0 0 10px; color:#A1A1AA; font-size:14px;">${escapeHtmlAttr(profile.bio)}</p>
+            <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:13px;">
+                <a href="https://www.tiktok.com/@intlax" target="_blank" rel="noopener noreferrer" style="color:#FFCC00;">TikTok @intlax</a>
+                <a href="https://whatsapp.com/channel/0029VaBZK7i6xCSP66FvmV10" target="_blank" rel="noopener noreferrer" style="color:#FFCC00;">Canal de WhatsApp</a>
+                <a href="/contacto" style="color:#ccc;">Contacto</a>
+            </div>
+        </div>
+    </header>
+    <section>
+        <h2 style="font-size:20px; color:#FFCC00; margin:24px 0 14px;">Publicaciones (${authorArticles.length})</h2>
+        ${articlesHtml}
+    </section>
+    <footer style="margin-top:36px; padding-top:16px; border-top:1px solid #232326; display:flex; flex-wrap:wrap; gap:14px; font-size:13px;">
+        <a href="/nosotros" style="color:#8E8E93; text-decoration:none;">Quiénes somos</a>
+        <a href="/politica-editorial" style="color:#8E8E93; text-decoration:none;">Política editorial</a>
+        <a href="/contacto" style="color:#8E8E93; text-decoration:none;">Contacto</a>
+        <a href="/privacidad" style="color:#8E8E93; text-decoration:none;">Privacidad</a>
+        <a href="/terminos" style="color:#8E8E93; text-decoration:none;">Términos</a>
+    </footer>
+</body>
+</html>`);
+    } catch (err) {
+        res.status(500).type('text/plain').send('Error cargando perfil de autor');
+    }
+});
 
 // Redirecciones 301 desde rutas del sitio anterior (SEO / Google News)
 app.get(['/quienes-somos', '/quienes-somos/'], (req, res) => res.redirect(301, '/nosotros'));
@@ -3121,7 +3351,6 @@ app.get(['/terminos-y-condiciones', '/terminos-y-condiciones/', '/terminos-y-con
 app.get(['/publicidad', '/publicidad/'], (req, res) => res.redirect(301, '/contacto'));
 
 // Bloqueo y desindexación rápida (HTTP 410 Gone) para URLs heredadas de spam de casino / WordPress antiguo
-const SPAM_GONE_REGEX = /(\/(wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php)(\/|$))|(\.php(\/|$))|(casino|kasino|kasyno|gambling|pokie|ballonix|vera-john|litecoin|krypto-wetten|automaty|mobile-casino|online-slot|online-casino|-rtp-)/i;
 app.use((req, res, next) => {
     if (SPAM_GONE_REGEX.test(req.path || '')) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
