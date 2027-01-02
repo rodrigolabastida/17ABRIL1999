@@ -2165,7 +2165,7 @@ async function getOrCreateVapidKeys() {
         }
     }
 
-    const contact = process.env.VAPID_CONTACT || 'mailto:contacto@intlax.com';
+    const contact = process.env.VAPID_CONTACT || 'mailto:medios@intlax.com';
     webpushLib.setVapidDetails(contact, cachedVapidKeys.publicKey, cachedVapidKeys.privateKey);
     return cachedVapidKeys;
 }
@@ -2474,7 +2474,7 @@ const AUTHORS_DIRECTORY = {
         role: 'Director de Intlax',
         type: 'Person',
         photo: null,
-        bio: 'Director de Intlax, medio digital de comunicación enfocado en la cobertura informativa de Tlaxcala. [COMPLETAR: semblanza breve]',
+        bio: 'Director de Intlax, medio digital de comunicación fundado en 2023 y enfocado en la cobertura informativa de Tlaxcala.',
         matchNames: ['rodrigo labastida', 'ing. rodrigo labastida', 'ing rodrigo labastida']
     },
     'alexis-p-gonzalez': {
@@ -2483,7 +2483,7 @@ const AUTHORS_DIRECTORY = {
         role: 'Reportero / Colaborador',
         type: 'Person',
         photo: null,
-        bio: 'Reportero y colaborador de Intlax en cobertura de seguridad, sucesos y acontecimientos en Tlaxcala. [COMPLETAR: semblanza breve]',
+        bio: 'Reportero y colaborador de Intlax en cobertura de seguridad, sucesos y acontecimientos en Tlaxcala.',
         matchNames: ['alexis p. gonzález', 'alexis p. gonzalez', 'alexis gonzalez', 'alexis p gonzález']
     },
     'redaccion-intlax': {
@@ -2512,7 +2512,7 @@ function resolveAuthorProfile(rawAuthor) {
         role: 'Colaborador de Intlax',
         type: 'Person',
         photo: null,
-        bio: `${clean}, colaborador en Intlax. [COMPLETAR: semblanza breve]`,
+        bio: `${clean}, colaborador editorial en Intlax.`,
         matchNames: [lower]
     };
 }
@@ -2940,7 +2940,9 @@ app.get('/noticias/:slug', async (req, res) => {
                     width: 192,
                     height: 192
                 },
+                foundingDate: '2023',
                 sameAs: [
+                    'https://www.facebook.com/Intlax',
                     'https://www.tiktok.com/@intlax',
                     'https://whatsapp.com/channel/0029VaBZK7i6xCSP66FvmV10'
                 ]
@@ -3272,6 +3274,7 @@ app.get('/autor/:slug', async (req, res) => {
                     url: `${SITE_URL}/`
                 } : undefined,
                 sameAs: [
+                    'https://www.facebook.com/Intlax',
                     'https://www.tiktok.com/@intlax',
                     'https://whatsapp.com/channel/0029VaBZK7i6xCSP66FvmV10'
                 ]
@@ -3289,7 +3292,7 @@ app.get('/autor/:slug', async (req, res) => {
 
         const photoBlock = profile.photo
             ? `<img src="${escapeHtmlAttr(profile.photo)}" alt="${escapeHtmlAttr(profile.name)}" style="width:88px; height:88px; border-radius:50%; object-fit:cover; border:2px solid #FFCC00;">`
-            : `<div style="width:88px; height:88px; border-radius:50%; background:#1E1E22; border:2px dashed #FFCC00; display:flex; align-items:center; justify-content:center; font-size:11px; color:#FDE047; text-align:center; padding:6px;">Foto [COMPLETAR]</div>`;
+            : '';
 
         res.send(`<!DOCTYPE html>
 <html lang="es-MX">
@@ -3312,7 +3315,8 @@ app.get('/autor/:slug', async (req, res) => {
             <h1 style="margin:4px 0 8px; font-size:28px; font-weight:800;">${escapeHtmlAttr(profile.name)}</h1>
             <p style="margin:0 0 10px; color:#A1A1AA; font-size:14px;">${escapeHtmlAttr(profile.bio)}</p>
             <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:13px;">
-                <a href="https://www.tiktok.com/@intlax" target="_blank" rel="noopener noreferrer" style="color:#FFCC00;">TikTok @intlax</a>
+                <a href="https://www.facebook.com/Intlax" target="_blank" rel="noopener noreferrer" style="color:#FFCC00;">Facebook @Intlax</a>
+                <a href="https://www.tiktok.com/@intlax" target="_blank" rel="noopener noreferrer" style="color:#FFCC00;">TikTok @Intlax</a>
                 <a href="https://whatsapp.com/channel/0029VaBZK7i6xCSP66FvmV10" target="_blank" rel="noopener noreferrer" style="color:#FFCC00;">Canal de WhatsApp</a>
                 <a href="/contacto" style="color:#ccc;">Contacto</a>
             </div>
